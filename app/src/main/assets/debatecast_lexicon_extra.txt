@@ -1,0 +1,222 @@
+# DebateCast supplemental English IPA lexicon (modern figures, tech, geopolitics, core words, possessives)
+administration's || ɐ d m ˌ ɪ n ɪ s t ɹ ˈ e ɪ ʃ ə n z
+afford || ə f ˈ ɔ ː ɹ d
+agi || ˈ e ɪ d ʒ ˈ i ː ˈ a ɪ
+airstrike || ˈ ɛ ɹ s t ɹ a ɪ k
+airstrikes || ˈ ɛ ɹ s t ɹ a ɪ k s
+alphabet's || ˈ æ l f ə b ˌ ɛ t s
+altman || ˈ ɔ ː l t m ə n
+altman's || ˈ ɔ ː l t m ə n z
+amazon's || ˈ æ m ɐ z ˌ ɑ ː n z
+america's || ɐ m ˈ ɛ ɹ ɪ k ə z
+anthropic || æ n θ ɹ ˈ ɑ ː p ɪ k
+apple's || ˈ æ p ə l z
+army's || ˈ ɑ ː ɹ m i z
+audience's || ˈ ɔ ː d i ə n s ɪ z
+barack's || b ɚ ɹ ˈ ɑ ː k s
+beijing's || b e ɪ d ʒ ˈ ɪ ŋ z
+benjamin's || b ˈ ɛ n d ʒ ə m ɪ n z
+bernie's || b ˈ ɜ ː n i z
+bezos || b ˈ e ɪ z o ʊ s
+bezos's || b ˈ e ɪ z o ʊ s ɪ z
+biden's || b ˈ a ɪ d ə n z
+bitcoin || b ˈ ɪ t k ɔ ɪ n
+blockchain || b l ˈ ɑ ː k t ʃ e ɪ n
+britain's || b ɹ ˈ ɪ t ə n z
+carlson's || k ˈ ɑ ː ɹ l s ə n z
+century's || s ˈ ɛ n t ʃ ɚ ɹ i z
+cfo || s ˈ i ː ˈ ɛ f ˈ o ʊ
+chatgpt || t ʃ ˈ æ t d ʒ ˈ i ː p ˈ i ː t ˈ i ː
+child's || t ʃ ˈ a ɪ l d z
+china's || t ʃ ˈ a ɪ n ə z
+churchill's || t ʃ ˈ ɜ ː t ʃ ɪ l z
+citizen's || s ˈ ɪ ɾ ɪ z ə n z
+climate's || k l ˈ a ɪ m ə t s
+company's || k ˈ ʌ m p ə n i z
+congress's || k ˈ ɑ ː ŋ ɡ ɹ ə s ɪ z
+constitution's || k ˌ ɑ ː n s t ɪ t ˈ u ː ʃ ə n z
+country's || k ˈ ʌ n t ɹ i z
+court's || k ˈ o ː ɹ t s
+cpu || s ˈ i ː p ˈ i ː j ˈ u ː
+creator's || k ɹ i ː ˈ e ɪ ɾ ɚ z
+crypto || k ɹ ˈ ɪ p t o ʊ
+cryptocurrencies || k ɹ ˈ ɪ p t o ʊ k ˈ ɜ ː ɹ ə n s i z
+cryptocurrency || k ɹ ˈ ɪ p t o ʊ k ˈ ɜ ː ɹ ə n s i
+cto || s ˈ i ː t ˈ i ː ˈ o ʊ
+cybersecurity || s ˈ a ɪ b ɚ s ᵻ k j ˈ ʊ ɹ ᵻ ɾ i
+de-escalation || d ˌ i ː ɛ s k ə l ˈ e ɪ ʃ ə n
+debatecast || d ɪ b ˈ e ɪ t k æ s t
+decade's || d ˈ ɛ k e ɪ d z
+deepmind || d ˈ i ː p m a ɪ n d
+defense's || d ᵻ f ˈ ɛ n s ɪ z
+democracy's || d ᵻ m ˈ ɑ ː k ɹ ə s i z
+dennard || d ˈ ɛ n ɑ ː ɹ d
+dennard's || d ˈ ɛ n ɑ ː ɹ d z
+developer's || d ɪ v ˈ ɛ l ə p ɚ z
+disinformation || d ˌ ɪ s ɪ n f ɚ m ˈ e ɪ ʃ ə n
+donald's || d ˈ ɑ ː n ə l d z
+dr || d ˈ ɑ ː k t ɚ
+economy's || ɪ k ˈ ɑ ː n ə m i z
+education's || ˌ ɛ d ʒ u ː k ˈ e ɪ ʃ ə n z
+einstein's || ˈ a ɪ n s t a ɪ n z
+elon || ˈ i ː l ɑ ː n
+elon's || ˈ i ː l ɑ ː n z
+energy's || ˈ ɛ n ɚ d ʒ i z
+england's || ˈ ɪ ŋ ɡ l ə n d z
+eu || ˈ i ː j ˈ u ː
+europe's || j ˈ ʊ ɹ ɹ ə p s
+facebook's || f ˈ e ɪ s b ʊ k s
+family's || f ˈ æ m ɪ l i z
+france's || f ɹ ˈ æ n s ɪ z
+freedom's || f ɹ ˈ i ː d ə m z
+future's || f j ˈ u ː t ʃ ɚ z
+gates's || ɡ ˈ e ɪ t s ɪ z
+gaza || ɡ ˈ ɑ ː z ə
+gaza's || ɡ ˈ ɑ ː z ə z
+generation's || d ʒ ˌ ɛ n ɚ ɹ ˈ e ɪ ʃ ə n z
+geopolitical || d ʒ ˌ i ː o ʊ p ə l ˈ ɪ ɾ ɪ k ə l
+geopolitics || d ʒ ˌ i ː o ʊ p ˈ ɑ ː l ɪ t ɪ k s
+germany's || d ʒ ˈ ɜ ː m ə n i z
+google's || ɡ ˈ u ː ɡ ə l z
+government's || ɡ ˈ ʌ v ɚ n m ə n t s
+gpu || d ʒ ˈ i ː p ˈ i ː j ˈ u ː
+gpus || d ʒ ˈ i ː p ˈ i ː j ˈ u ː z
+hamas || h ə m ˈ ɑ ː s
+hamas's || h ə m ˈ ɑ ː s ɪ z
+harari || h ɑ ː ɹ ˈ ɑ ː ɹ i
+harari's || h ɑ ː ɹ ˈ ɑ ː ɹ i z
+hci || ˈ e ɪ t ʃ s ˈ i ː ˈ a ɪ
+healthcare's || h ˈ ɛ l θ k ɛ ɹ z
+her || h ˈ ɜ ː ɹ
+hezbollah || h ɛ z b ˈ ɑ ː l ə
+hezbollah's || h ɛ z b ˈ ɑ ː l ə z
+history's || h ˈ ɪ s t ɚ ɹ i z
+huang || h w ˈ ɑ ː ŋ
+huang's || h w ˈ ɑ ː ŋ z
+humanity's || h j u ː m ˈ æ n ᵻ ɾ i z
+idf || ˈ a ɪ d ˈ i ː ˈ ɛ f
+india's || ˈ ɪ n d i ə z
+industry's || ˈ ɪ n d ʌ s t ɹ i z
+instagram || ˈ ɪ n s t ə ɡ ɹ æ m
+intelligence's || ɪ n t ˈ ɛ l ɪ d ʒ ə n s ɪ z
+internet's || ˈ ɪ n t ɚ n ˌ ɛ t s
+iran's || ɪ ɹ ˈ æ n z
+israel's || ˈ ɪ z ɹ i ː ə l z
+japan's || d ʒ ə p ˈ æ n z
+jensen || d ʒ ˈ ɛ n s ə n
+jensen's || d ʒ ˈ ɛ n s ə n z
+jerusalem's || d ʒ ɚ ɹ ˈ u ː s ə l ə m z
+jfk || d ʒ ˈ e ɪ ˈ ɛ f k ˈ e ɪ
+jinping || d ʒ ɪ n p ˈ ɪ ŋ
+jobs's || d ʒ ˈ ɑ ː b z ɪ z
+jr || d ʒ ˈ u ː n j ɚ
+kennedy's || k ˈ ɛ n ə d i z
+khamenei || k ɑ ː m ə n ˈ e ɪ i
+king's || k ˈ ɪ ŋ z
+law's || l ˈ ɔ ː z
+leader's || l ˈ i ː d ɚ z
+lebanon's || l ˈ ɛ b ə n ˌ ɑ ː n z
+llm || ˈ ɛ l ˈ ɛ l ˈ ɛ m
+llms || ˈ ɛ l ˈ ɛ l ˈ ɛ m z
+london's || l ˈ ʌ n d ə n z
+luna || l ˈ u ː n ə
+macron || m ə k ɹ ˈ ɔ ː n
+macron's || m ə k ɹ ˈ ɔ ː n z
+man's || m ˈ æ n z
+market's || m ˈ ɑ ː ɹ k ɪ t s
+media's || m ˈ i ː d i ː ə z
+meta's || m ˈ ɛ ɾ ə z
+microsoft's || m ˈ a ɪ k ɹ ə s ˌ ɑ ː f t s
+military's || m ˈ ɪ l ə t ˌ ɛ ɹ i z
+minister's || m ˈ ɪ n ɪ s t ɚ z
+misinformation || m ˌ ɪ s ɪ n f ɚ m ˈ e ɪ ʃ ə n
+mlk || ˈ ɛ m ˈ ɛ l k ˈ e ɪ
+modi || m ˈ o ʊ d i
+modi's || m ˈ o ʊ d i z
+moore's || m ˈ ʊ ɹ z
+moscow's || m ˈ ɑ ː s k o ʊ z
+mr || m ˈ ɪ s t ɚ
+mrbeast || m ˈ ɪ s t ɚ b ˈ i ː s t
+mrbeast's || m ˈ ɪ s t ɚ b ˈ i ː s t s
+mrs || m ˈ ɪ s ɪ z
+ms || m ˈ ɪ z
+musk's || m ˈ ʌ s k s
+nation's || n ˈ e ɪ ʃ ə n z
+nato's || n ˈ e ɪ ɾ o ʊ z
+netanyahu || n ˌ ɛ t ə n j ˈ ɑ ː h u ː
+netanyahu's || n ˌ ɛ t ə n j ˈ ɑ ː h u ː z
+neuralink || n j ˈ ʊ ɹ ə l ɪ ŋ k
+nuclear's || n ˈ u ː k l ɪ ɹ z
+nvidia || ɛ n v ˈ ɪ d i ə
+nvidia's || ɛ n v ˈ ɪ d i ə z
+obama's || o ʊ b ˈ ɑ ː m ə z
+openai || ˈ o ʊ p ə n ˈ e ɪ ˈ a ɪ
+openai's || ˈ o ʊ p ə n ˈ e ɪ ˈ a ɪ z
+or || ˈ ɔ ː ɹ
+palestine's || p ˈ æ l ə s t ˌ a ɪ n z
+parent's || p ˈ ɛ ɹ ə n t s
+parliament's || p ˈ ɑ ː ɹ l ə m ə n t s
+peace's || p ˈ i ː s ɪ z
+people's || p ˈ i ː p ə l z
+peterson's || p ˈ i ː ɾ ɚ s ə n z
+pichai || p ɪ t ʃ ˈ a ɪ
+pichai's || p ɪ t ʃ ˈ a ɪ z
+platform's || p l ˈ æ t f ɔ ː ɹ m z
+podcaster || p ˈ ɑ ː d k æ s t ɚ
+podcasters || p ˈ ɑ ː d k æ s t ɚ z
+podcasting || p ˈ ɑ ː d k æ s t ɪ ŋ
+podcasts || p ˈ ɑ ː d k æ s t s
+policy's || p ˈ ɑ ː l ɪ s i z
+president's || p ɹ ˈ ɛ z ɪ d ə n t s
+public's || p ˈ ʌ b l ɪ k s
+putin's || p j ˈ u ː t ɪ n z
+rogan's || ɹ ˈ o ʊ ɡ ə n z
+russia's || ɹ ˈ ʌ ʃ ə z
+sanders's || s ˈ æ n d ɚ z ɪ z
+science's || s ˈ a ɪ ə n s ɪ z
+security's || s ᵻ k j ˈ ʊ ɹ ɹ ᵻ ɾ i z
+seem || s ˈ i ː m
+seemed || s ˈ i ː m d
+seeming || s ˈ i ː m ɪ ŋ
+seems || s ˈ i ː m z
+senate's || s ˈ ɛ n ə t s
+society's || s ə s ˈ a ɪ ə ɾ i z
+spacex || s p ˈ e ɪ s ˈ ɛ k s
+spacex's || s p ˈ e ɪ s ˈ ɛ k s ɪ z
+sr || s ˈ i ː n j ɚ
+starlink || s t ˈ ɑ ː ɹ l ɪ ŋ k
+state's || s t ˈ e ɪ t s
+strategy's || s t ɹ ˈ æ ɾ ə d ʒ i z
+sundar || s ˈ ʊ n d ɑ ː ɹ
+superintelligence || s ˈ u ː p ɚ ɪ n t ˈ ɛ l ɪ d ʒ ə n s
+syria's || s ˈ ɪ ɹ i ə z
+taiwan's || t a ɪ w ˈ ɑ ː n z
+technology's || t ɛ k n ˈ ɑ ː l ə d ʒ i z
+tehran || t ɛ ɹ ˈ ɑ ː n
+tehran's || t ɛ ɹ ˈ ɑ ː n z
+tesla's || t ˈ ɛ s l ə z
+tiktok || t ˈ ɪ k t ɑ ː k
+tiktok's || t ˈ ɪ k t ɑ ː k s
+today's || t ə d ˈ e ɪ z
+tomorrow's || t ə m ˈ ɑ ː ɹ o ʊ z
+trump's || t ɹ ˈ ʌ m p s
+twitter's || t w ˈ ɪ ɾ ɚ z
+ukraine's || j u ː k ɹ ˈ e ɪ n z
+unconfused || ˌ ʌ n k ə n f j ˈ u ː z d
+user's || j ˈ u ː z ɚ z
+viewer's || v j ˈ u ː ɚ z
+war's || w ˈ ɔ ː ɹ z
+washington's || w ˈ ɑ ː ʃ ɪ ŋ t ə n z
+woman's || w ˈ ʊ m ə n z
+world's || w ˈ ɜ ː l d z
+xai || ˈ ɛ k s ˈ e ɪ ˈ a ɪ
+year's || j ˈ ɪ ɹ z
+youtube's || j ˈ u ː t u ː b z
+youtuber || j ˈ u ː t u ː b ɚ
+youtubers || j ˈ u ː t u ː b ɚ z
+yuval || j u ː v ˈ ɑ ː l
+zelensky || z ə l ˈ ɛ n s k i
+zelensky's || z ə l ˈ ɛ n s k i z
+zelenskyy || z ə l ˈ ɛ n s k i
+zuckerberg || z ˈ ʌ k ɚ b ɜ ː ɡ
+zuckerberg's || z ˈ ʌ k ɚ b ɜ ː ɡ z

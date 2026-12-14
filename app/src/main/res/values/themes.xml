@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.DebateCast" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#090D13</item>
+        <item name="android:navigationBarColor">#090D13</item>
+        <item name="android:windowBackground">#090D13</item>
+    </style>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left amber waveform bar -->
+    <path android:fillColor="#F59E0B" android:pathData="M31,45h5v18h-5z" />
+    <path android:fillColor="#F59E0B" android:pathData="M40,35h5v38h-5z" />
+    <!-- Center microphone capsule -->
+    <path android:fillColor="#F8FAFC" android:pathData="M49,31h10v30h-10z" />
+    <path android:fillColor="#F8FAFC" android:pathData="M49,31a5,5 0 0,1 10,0z" />
+    <path android:fillColor="#F8FAFC" android:pathData="M49,61a5,5 0 0,0 10,0z" />
+    <path android:fillColor="#94A3B8" android:pathData="M52,69h4v9h-4z" />
+    <path android:fillColor="#94A3B8" android:pathData="M44,76h20v3h-20z" />
+    <!-- Right cyan waveform bar -->
+    <path android:fillColor="#22D3EE" android:pathData="M63,35h5v38h-5z" />
+    <path android:fillColor="#22D3EE" android:pathData="M72,45h5v18h-5z" />
+</vector>
