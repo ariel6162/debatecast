@@ -171,9 +171,19 @@ class DebateCastUnitTests {
         assertFalse("the" in kws)
     }
 
+    // Unit-test working directory differs between standalone JUnit (app module)
+    // and Gradle/CI (may be repo root); resolve assets from either.
+    private fun assetFile(name: String): File {
+        val candidates = listOf(
+            File("src/main/assets/$name"),
+            File("app/src/main/assets/$name")
+        )
+        return candidates.firstOrNull { it.exists() } ?: candidates.first()
+    }
+
     @Test
     fun `bundled verified voice catalog parses cleanly with required headline figures`() {
-        val catalogFile = File("src/main/assets/voice_catalog.json")
+        val catalogFile = assetFile("voice_catalog.json")
         assertTrue("voice_catalog.json must exist at ${catalogFile.absolutePath}", catalogFile.exists())
         val catalog = Json { ignoreUnknownKeys = true }.decodeFromString<VoiceCatalog>(catalogFile.readText())
         assertTrue("Catalog version must be >= 2 for ZipVoice transcripts", catalog.version >= 2)
@@ -187,10 +197,10 @@ class DebateCastUnitTests {
             "Every verified figure must have a non-empty ZipVoice reference transcript",
             catalog.figures.all { it.sampleTranscript.isNotBlank() && it.trimEndSec > it.trimStartSec }
         )
-        assertTrue("host_ref.wav asset must exist", File("src/main/assets/host_ref.wav").length() > 44_000L)
+        assertTrue("host_ref.wav asset must exist", assetFile("host_ref.wav").length() > 44_000L)
         assertTrue(
             "debatecast_lexicon_extra.txt asset must exist",
-            File("src/main/assets/debatecast_lexicon_extra.txt").length() > 1000L
+            assetFile("debatecast_lexicon_extra.txt").length() > 1000L
         )
     }
 
