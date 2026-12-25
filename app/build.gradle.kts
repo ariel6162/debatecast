@@ -55,10 +55,12 @@ android {
                 "proguard-rules.pro"
             )
             val releaseKeystore = rootProject.file("keystore/debatecast-release.jks")
-            signingConfig = if (releaseKeystore.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            // ALLOW_UNSIGNED_RELEASE=true: CI builds unsigned APK, signed locally afterwards
+            val allowUnsigned = System.getenv("ALLOW_UNSIGNED_RELEASE").equals("true", ignoreCase = true)
+            signingConfig = when {
+                releaseKeystore.exists() -> signingConfigs.getByName("release")
+                allowUnsigned -> null
+                else -> signingConfigs.getByName("debug")
             }
         }
     }
