@@ -27,11 +27,12 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * In-app Update button manager:
- * 1. Checks GitHub Releases (https://api.github.com/repos/<owner>/<repo>/releases/latest)
- *    for a newer signed APK and installs it via Android FileProvider.
- * 2. Also checks live voice_catalog.json on GitHub main branch so new verified voices
- *    arrive immediately without even needing a full APK reinstall.
+ * In-app Update manager:
+ * 1. Primary check: fetches `update-manifest.json` from `ariel6162/debatecast-downloads`
+ *    (https://raw.githubusercontent.com/ariel6162/debatecast-downloads/main/update-manifest.json),
+ *    compares versionCode & versionName, and downloads/installs newer APKs via Android FileProvider.
+ * 2. Fallback check: if update-manifest.json returns 404, checks GitHub Releases on the configured repo.
+ * 3. Also checks live `voice_catalog.json` so new verified voices arrive without a full APK reinstall.
  */
 class AppUpdateManager(
     private val context: Context,
@@ -46,6 +47,7 @@ class AppUpdateManager(
         private const val PREFS_NAME = "debatecast_update_prefs"
         private const val KEY_OWNER = "github_owner"
         private const val KEY_REPO = "github_repo"
+        private const val KEY_MANIFEST_URL = "update_manifest_url"
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -76,17 +78,104 @@ class AppUpdateManager(
         }
     }
 
+    fun getUpdateManifestUrl(): String {
+        val saved = prefs.getString(KEY_MANIFEST_URL, null)?.trim()
+        return if (!saved.isNullOrBlank() && saved.startsWith("https://")) {
+            saved
+        } else {
+            BuildConfig.UPDATE_MANIFEST_URL.ifBlank { UpdateManifestParser.DEFAULT_MANIFEST_URL }
+        }
+    }
+
+    fun setUpdateManifestUrl(url: String) {
+        val clean = url.trim()
+        if (clean.startsWith("https://")) {
+            prefs.edit().putString(KEY_MANIFEST_URL, clean).apply()
+        }
+    }
+
     suspend fun checkForUpdates(): UpdateInfo = withContext(Dispatchers.IO) {
         _isChecking.value = true
         try {
             val slug = getGitHubRepoSlug()
+            val manifestUrl = getUpdateManifestUrl()
             val currentVer = BuildConfig.VERSION_NAME
+            val currentCode = BuildConfig.VERSION_CODE
 
-            // 1. Check live verified voice catalog update first
+            // 1. Primary check: update-manifest.json at debatecast-downloads
+            var manifestVoiceCatalogUrl: String? = null
+            var manifestResult: UpdateInfo? = null
+            var manifestNotFound = false
+
+            val manifestReq = Request.Builder()
+                .url(manifestUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", "DebateCast-Android/$currentVer")
+                .build()
+
+            httpClient.newCall(manifestReq).execute().use { resp ->
+                when {
+                    resp.code == 404 -> {
+                        manifestNotFound = true
+                    }
+                    !resp.isSuccessful -> {
+                        manifestResult = UpdateInfo(
+                            currentVersion = currentVer,
+                            currentVersionCode = currentCode,
+                            latestVersion = currentVer,
+                            latestVersionCode = currentCode,
+                            hasAppUpdate = false,
+                            manifestUrl = manifestUrl,
+                            catalogVersion = voiceCatalogRepository.catalogVersion.value,
+                            checkedAtMs = System.currentTimeMillis(),
+                            error = "Update manifest returned HTTP ${resp.code}"
+                        )
+                    }
+                    else -> {
+                        val body = resp.body?.string().orEmpty()
+                        val parsed = UpdateManifestParser.parseManifestJson(body)
+                        if (parsed == null) {
+                            manifestResult = UpdateInfo(
+                                currentVersion = currentVer,
+                                currentVersionCode = currentCode,
+                                latestVersion = currentVer,
+                                latestVersionCode = currentCode,
+                                hasAppUpdate = false,
+                                manifestUrl = manifestUrl,
+                                catalogVersion = voiceCatalogRepository.catalogVersion.value,
+                                checkedAtMs = System.currentTimeMillis(),
+                                error = "Invalid JSON in update-manifest.json"
+                            )
+                        } else {
+                            manifestVoiceCatalogUrl = parsed.voiceCatalogUrl
+                            val eval = UpdateManifestParser.evaluateUpdate(
+                                manifest = parsed,
+                                currentVersionName = currentVer,
+                                currentVersionCode = currentCode
+                            )
+                            manifestResult = UpdateInfo(
+                                currentVersion = currentVer,
+                                currentVersionCode = currentCode,
+                                latestVersion = eval.latestVersion,
+                                latestVersionCode = eval.latestVersionCode,
+                                hasAppUpdate = eval.hasAppUpdate,
+                                apkDownloadUrl = eval.apkDownloadUrl,
+                                releaseNotes = eval.releaseNotes,
+                                manifestUrl = manifestUrl,
+                                catalogVersion = voiceCatalogRepository.catalogVersion.value,
+                                checkedAtMs = System.currentTimeMillis()
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Check live verified voice catalog update
             var catalogUpdated = false
             var catalogVersion = voiceCatalogRepository.catalogVersion.value
+            val catUrl = manifestVoiceCatalogUrl
+                ?: "https://raw.githubusercontent.com/$slug/main/voice_catalog.json"
             try {
-                val catUrl = "https://raw.githubusercontent.com/$slug/main/voice_catalog.json"
                 val catReq = Request.Builder()
                     .url(catUrl)
                     .header("User-Agent", "DebateCast-Android/$currentVer")
@@ -105,81 +194,130 @@ class AppUpdateManager(
                     }
                 }
             } catch (_: Exception) {
-                // Non-fatal if catalog file is not yet published
+                // Non-fatal if catalog file is unavailable
             }
 
-            // 2. Check latest GitHub Release for newer APK
-            val releaseUrl = "https://api.github.com/repos/$slug/releases/latest"
-            val req = Request.Builder()
-                .url(releaseUrl)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "DebateCast-Android/$currentVer")
-                .build()
-
-            val info = httpClient.newCall(req).execute().use { resp ->
-                if (resp.code == 404) {
-                    UpdateInfo(
-                        currentVersion = currentVer,
-                        latestVersion = currentVer,
-                        hasAppUpdate = false,
-                        catalogUpdated = catalogUpdated,
-                        catalogVersion = catalogVersion,
-                        checkedAtMs = System.currentTimeMillis(),
-                        releaseNotes = "Up to date (no newer GitHub release published yet at $slug)."
-                    )
-                } else if (!resp.isSuccessful) {
-                    UpdateInfo(
-                        currentVersion = currentVer,
-                        latestVersion = currentVer,
-                        hasAppUpdate = false,
-                        catalogUpdated = catalogUpdated,
-                        catalogVersion = catalogVersion,
-                        checkedAtMs = System.currentTimeMillis(),
-                        error = "Update server returned HTTP ${resp.code}"
-                    )
-                } else {
-                    val body = resp.body?.string() ?: ""
-                    val obj = json.parseToJsonElement(body).jsonObject
-                    val tag = (obj["tag_name"]?.jsonPrimitive?.content ?: currentVer).removePrefix("v")
-                    val notes = obj["body"]?.jsonPrimitive?.content ?: ""
-                    val assets = obj["assets"]?.jsonArray ?: emptyList()
-                    val apkUrl = assets.firstNotNullOfOrNull { el ->
-                        val a = el.jsonObject
-                        val name = a["name"]?.jsonPrimitive?.content ?: ""
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            a["browser_download_url"]?.jsonPrimitive?.content
-                        } else {
-                            null
-                        }
-                    }
-                    val hasNewer = isNewerVersion(latest = tag, current = currentVer) && apkUrl != null
-                    UpdateInfo(
-                        currentVersion = currentVer,
-                        latestVersion = tag,
-                        hasAppUpdate = hasNewer,
-                        apkDownloadUrl = apkUrl,
-                        releaseNotes = notes,
-                        catalogUpdated = catalogUpdated,
-                        catalogVersion = catalogVersion,
-                        checkedAtMs = System.currentTimeMillis()
-                    )
-                }
+            val resolvedInfo = if (manifestResult != null) {
+                manifestResult!!.copy(
+                    catalogUpdated = catalogUpdated,
+                    catalogVersion = catalogVersion
+                )
+            } else if (manifestNotFound) {
+                // 3. Fallback to GitHub Releases if update-manifest.json is not yet published
+                checkGitHubReleasesFallback(
+                    slug = slug,
+                    manifestUrl = manifestUrl,
+                    currentVer = currentVer,
+                    currentCode = currentCode,
+                    catalogUpdated = catalogUpdated,
+                    catalogVersion = catalogVersion
+                )
+            } else {
+                UpdateInfo(
+                    currentVersion = currentVer,
+                    currentVersionCode = currentCode,
+                    latestVersion = currentVer,
+                    latestVersionCode = currentCode,
+                    hasAppUpdate = false,
+                    manifestUrl = manifestUrl,
+                    catalogUpdated = catalogUpdated,
+                    catalogVersion = catalogVersion,
+                    checkedAtMs = System.currentTimeMillis()
+                )
             }
-            _updateInfo.value = info
-            info
+
+            _updateInfo.value = resolvedInfo
+            resolvedInfo
         } catch (e: Exception) {
             val err = UpdateInfo(
                 currentVersion = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE,
                 latestVersion = BuildConfig.VERSION_NAME,
+                latestVersionCode = BuildConfig.VERSION_CODE,
                 hasAppUpdate = false,
+                manifestUrl = getUpdateManifestUrl(),
                 catalogVersion = voiceCatalogRepository.catalogVersion.value,
                 checkedAtMs = System.currentTimeMillis(),
-                error = e.message ?: "Could not reach GitHub Releases"
+                error = e.message ?: "Could not reach update manifest"
             )
             _updateInfo.value = err
             err
         } finally {
             _isChecking.value = false
+        }
+    }
+
+    private fun checkGitHubReleasesFallback(
+        slug: String,
+        manifestUrl: String,
+        currentVer: String,
+        currentCode: Int,
+        catalogUpdated: Boolean,
+        catalogVersion: Int
+    ): UpdateInfo {
+        val releaseUrl = "https://api.github.com/repos/$slug/releases/latest"
+        val req = Request.Builder()
+            .url(releaseUrl)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "DebateCast-Android/$currentVer")
+            .build()
+
+        return httpClient.newCall(req).execute().use { resp ->
+            if (resp.code == 404) {
+                UpdateInfo(
+                    currentVersion = currentVer,
+                    currentVersionCode = currentCode,
+                    latestVersion = currentVer,
+                    latestVersionCode = currentCode,
+                    hasAppUpdate = false,
+                    manifestUrl = manifestUrl,
+                    catalogUpdated = catalogUpdated,
+                    catalogVersion = catalogVersion,
+                    checkedAtMs = System.currentTimeMillis(),
+                    releaseNotes = "Up to date (no newer release published yet)."
+                )
+            } else if (!resp.isSuccessful) {
+                UpdateInfo(
+                    currentVersion = currentVer,
+                    currentVersionCode = currentCode,
+                    latestVersion = currentVer,
+                    latestVersionCode = currentCode,
+                    hasAppUpdate = false,
+                    manifestUrl = manifestUrl,
+                    catalogUpdated = catalogUpdated,
+                    catalogVersion = catalogVersion,
+                    checkedAtMs = System.currentTimeMillis(),
+                    error = "Update server returned HTTP ${resp.code}"
+                )
+            } else {
+                val body = resp.body?.string() ?: ""
+                val obj = json.parseToJsonElement(body).jsonObject
+                val tag = (obj["tag_name"]?.jsonPrimitive?.content ?: currentVer).removePrefix("v")
+                val notes = obj["body"]?.jsonPrimitive?.content ?: ""
+                val assets = obj["assets"]?.jsonArray ?: emptyList()
+                val apkUrl = assets.firstNotNullOfOrNull { el ->
+                    val a = el.jsonObject
+                    val name = a["name"]?.jsonPrimitive?.content ?: ""
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        a["browser_download_url"]?.jsonPrimitive?.content
+                    } else {
+                        null
+                    }
+                }
+                val hasNewer = isNewerVersion(latest = tag, current = currentVer) && apkUrl != null
+                UpdateInfo(
+                    currentVersion = currentVer,
+                    currentVersionCode = currentCode,
+                    latestVersion = tag,
+                    hasAppUpdate = hasNewer,
+                    apkDownloadUrl = apkUrl,
+                    releaseNotes = notes,
+                    manifestUrl = manifestUrl,
+                    catalogUpdated = catalogUpdated,
+                    catalogVersion = catalogVersion,
+                    checkedAtMs = System.currentTimeMillis()
+                )
+            }
         }
     }
 
@@ -250,15 +388,6 @@ class AppUpdateManager(
         context.startActivity(installIntent)
     }
 
-    internal fun isNewerVersion(latest: String, current: String): Boolean {
-        val lParts = latest.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
-        val cParts = current.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
-        val maxLen = maxOf(lParts.size, cParts.size)
-        for (i in 0 until maxLen) {
-            val l = lParts.getOrElse(i) { 0 }
-            val c = cParts.getOrElse(i) { 0 }
-            if (l != c) return l > c
-        }
-        return false
-    }
+    internal fun isNewerVersion(latest: String, current: String): Boolean =
+        UpdateManifestParser.isNewerVersion(latest = latest, current = current)
 }

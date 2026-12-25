@@ -13,8 +13,8 @@ android {
         applicationId = "com.debatecast.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.2.0"
+        versionCode = 7
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -25,6 +25,11 @@ android {
 
         buildConfigField("String", "GITHUB_OWNER", "\"ariel6162\"")
         buildConfigField("String", "GITHUB_REPO", "\"debatecast\"")
+        buildConfigField(
+            "String",
+            "UPDATE_MANIFEST_URL",
+            "\"https://raw.githubusercontent.com/ariel6162/debatecast-downloads/main/update-manifest.json\""
+        )
     }
 
     signingConfigs {

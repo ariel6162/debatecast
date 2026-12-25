@@ -115,7 +115,7 @@ class EpisodePlayerManager(private val context: Context) {
         startFile(
             file = file,
             episodeId = episode.id,
-            title = episode.title,
+            title = "AI voices • ${episode.title}",
             startAtMs = resolvedStart,
             isSamplePreview = false
         )
@@ -234,7 +234,7 @@ class EpisodePlayerManager(private val context: Context) {
             _state.value = PlaybackState(
                 episodeId = episodeId,
                 title = title,
-                activeSpeakerName = resolveSpeakerName(turnIdx, isSamplePreview),
+                activeSpeakerName = resolveSpeakerName(turnIdx, safeStart, isSamplePreview),
                 isPlaying = true,
                 positionMs = safeStart,
                 durationMs = dur,
@@ -293,7 +293,7 @@ class EpisodePlayerManager(private val context: Context) {
         _state.value = _state.value.copy(
             positionMs = clamped,
             activeTurnIndex = idx,
-            activeSpeakerName = resolveSpeakerName(idx, _state.value.isSamplePreview)
+            activeSpeakerName = resolveSpeakerName(idx, clamped, _state.value.isSamplePreview)
         )
     }
 
@@ -354,7 +354,7 @@ class EpisodePlayerManager(private val context: Context) {
                         positionMs = pos,
                         durationMs = dur,
                         activeTurnIndex = idx,
-                        activeSpeakerName = resolveSpeakerName(idx, _state.value.isSamplePreview)
+                        activeSpeakerName = resolveSpeakerName(idx, pos, _state.value.isSamplePreview)
                     )
                     if (++tickCount % 15 == 0) {
                         _state.value.episodeId?.let { savePositionMs(it, pos, dur) }
@@ -365,16 +365,30 @@ class EpisodePlayerManager(private val context: Context) {
         }
     }
 
-    private fun resolveSpeakerName(turnIndex: Int, isSample: Boolean): String {
+    private fun resolveSpeakerName(turnIndex: Int, positionMs: Long, isSample: Boolean): String {
         if (isSample) return "Voice Preview"
         val turns = currentEpisode?.turns ?: return ""
-        return turns.getOrNull(turnIndex)?.speakerName ?: ""
+        val matched = turns.getOrNull(turnIndex)
+        if (matched != null) return matched.speakerName
+        val firstSpoken = turns.firstOrNull { it.isSpoken && it.endMs > it.startMs }
+        if (firstSpoken != null && positionMs < firstSpoken.startMs) {
+            return "Intro • AI-generated voices"
+        }
+        val lastSpoken = turns.lastOrNull { it.isSpoken && it.endMs > it.startMs }
+        if (lastSpoken != null && positionMs > lastSpoken.endMs) {
+            return "Outro • AI-generated voices"
+        }
+        return ""
     }
 
     private fun findActiveTurnIndex(positionMs: Long): Int {
         val turns = currentEpisode?.turns ?: return -1
-        return turns.indexOfFirst { positionMs >= it.startMs && positionMs <= it.endMs }
-            .takeIf { it >= 0 }
-            ?: turns.indexOfLast { positionMs >= it.startMs }
+        val exact = turns.indexOfFirst { it.isSpoken && it.endMs > it.startMs && positionMs >= it.startMs && positionMs <= it.endMs }
+        if (exact >= 0) return exact
+        val firstSpoken = turns.firstOrNull { it.isSpoken && it.endMs > it.startMs }
+        if (firstSpoken != null && positionMs < firstSpoken.startMs) return -1
+        val lastSpoken = turns.lastOrNull { it.isSpoken && it.endMs > it.startMs }
+        if (lastSpoken != null && positionMs > lastSpoken.endMs) return -1
+        return turns.indexOfLast { it.isSpoken && it.endMs > it.startMs && positionMs >= it.startMs }
     }
 }

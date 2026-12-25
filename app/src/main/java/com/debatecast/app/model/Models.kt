@@ -58,8 +58,11 @@ data class DialogueTurn(
     val groundingScore: Float = 1.0f,
     val groundingNote: String = "",
     val startMs: Long = 0L,
-    val endMs: Long = 0L
-)
+    val endMs: Long = 0L,
+    val type: TurnType = TurnType.DIALOGUE
+) {
+    val isSpoken: Boolean get() = type != TurnType.DIRECTION
+}
 
 @Serializable
 enum class EpisodeStatus {
@@ -90,8 +93,21 @@ data class Episode(
     val audioPath: String? = null,
     val durationMs: Long = 0L,
     val status: EpisodeStatus = EpisodeStatus.SCRIPT_READY,
-    val researchWarnings: List<String> = emptyList()
-)
+    val researchWarnings: List<String> = emptyList(),
+    // Absent in existing catalogue debates. Keep the review rules with the draft,
+    // even if a host is later removed or re-verified.
+    val hostScript: HostScript? = null,
+    // Stage 3 mastering & library metadata (optional for backward compatibility with older JSON)
+    val chaptersPath: String? = null,
+    val loudnessLufs: Double? = null,
+    val syntheticLabel: String? = null
+) {
+    val spokenTurns: List<DialogueTurn> get() = turns.filter { it.isSpoken }
+    val effectiveSyntheticLabel: String
+        get() = syntheticLabel?.takeIf { it.isNotBlank() }
+            ?: hostScript?.syntheticLabel?.takeIf { it.isNotBlank() }
+            ?: HostScript.LABEL
+}
 
 enum class LlmModelTier(
     val id: String,
@@ -124,6 +140,7 @@ data class ModelRuntimeStatus(
     val llmReady: Boolean = false,
     val llmBytesDownloaded: Long = 0L,
     val ttsReady: Boolean = false,
+    val speakerEmbeddingReady: Boolean = false,
     val isDownloading: Boolean = false,
     val activeDownloadLabel: String = "",
     val activeDownloadProgress: Float = 0f,
@@ -134,10 +151,13 @@ data class ModelRuntimeStatus(
 
 data class UpdateInfo(
     val currentVersion: String,
+    val currentVersionCode: Int = 0,
     val latestVersion: String,
+    val latestVersionCode: Int? = null,
     val hasAppUpdate: Boolean,
     val apkDownloadUrl: String? = null,
     val releaseNotes: String = "",
+    val manifestUrl: String = "",
     val catalogUpdated: Boolean = false,
     val catalogVersion: Int = 1,
     val checkedAtMs: Long = 0L,

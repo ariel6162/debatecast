@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -89,6 +92,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EpisodesScreen(
     vm: DebateViewModel,
@@ -98,7 +102,13 @@ fun EpisodesScreen(
     val episodes by vm.episodes.collectAsState()
     val playback by vm.playbackState.collectAsState()
     val figures by vm.figures.collectAsState()
-    val colorBySpeaker = remember(figures) { figures.associate { it.id to Color(it.accentColorHex) } }
+    val hosts by vm.hosts.collectAsState()
+    val colorBySpeaker = remember(figures, hosts) {
+        buildMap {
+            figures.forEach { put(it.id, Color(it.accentColorHex)) }
+            hosts.forEach { put(it.id, Color(it.accentColorHex)) }
+        }
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf("All") }
@@ -207,8 +217,11 @@ fun EpisodesScreen(
         items(filteredEpisodes, key = { it.id }) { ep ->
             val isThisPlaying = playback.episodeId == ep.id && playback.isPlaying
             val dateStr = remember(ep.createdAtMs) {
-                SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(ep.createdAtMs))
+                SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.US).format(Date(ep.createdAtMs))
             }
+            val lufsTag = ep.loudnessLufs?.let { lufs ->
+                String.format(Locale.US, " • %.1f LUFS", lufs)
+            }.orEmpty()
             Card(
                 colors = CardDefaults.cardColors(containerColor = StudioSurface),
                 border = BorderStroke(
@@ -242,7 +255,7 @@ fun EpisodesScreen(
                                 ) {
                                     Text(
                                         if (ep.status == EpisodeStatus.VOICED) {
-                                            "VOICED • ${formatMs(ep.durationMs)}"
+                                            "VOICED • ${formatMs(ep.durationMs)}$lufsTag"
                                         } else {
                                             "SCRIPT DRAFT"
                                         },
@@ -253,24 +266,47 @@ fun EpisodesScreen(
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "$dateStr • ${ep.turns.size} lines",
+                                    dateStr,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = StudioTextSecondary
                                 )
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                color = StudioAmber.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, StudioAmber.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    ep.effectiveSyntheticLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StudioAmber,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 ep.title,
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (ep.topic.isNotBlank() && !ep.topic.equals(ep.title, ignoreCase = true)) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    "Topic: ${ep.topic}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StudioTextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Spacer(Modifier.height(6.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                ep.speakerIds.zip(ep.speakerNames).take(3).forEach { (sid, sname) ->
+                                ep.speakerIds.zip(ep.speakerNames).forEach { (sid, sname) ->
                                     val c = colorBySpeaker[sid] ?: StudioCyan
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
@@ -327,7 +363,7 @@ fun EpisodesScreen(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        if (isThisPlaying) "Pause" else "Listen",
+                                        if (isThisPlaying) "Pause" else "Play",
                                         color = Color(0xFF0F172A),
                                         fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.labelMedium
@@ -335,18 +371,20 @@ fun EpisodesScreen(
                                 }
                             }
 
-                            IconButton(
+                            OutlinedButton(
                                 onClick = {
                                     vm.buildShareAudioIntent(ep)?.let { context.startActivity(it) }
                                 },
-                                modifier = Modifier.size(36.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Icon(
                                     Icons.Default.Share,
                                     contentDescription = "Share podcast audio",
                                     tint = StudioCyan,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Share", style = MaterialTheme.typography.labelMedium, color = StudioCyan)
                             }
                         }
 
@@ -357,7 +395,7 @@ fun EpisodesScreen(
                             Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                if (ep.status == EpisodeStatus.VOICED) "Script & Re-Voice" else "Review & Voice",
+                                if (ep.status == EpisodeStatus.VOICED) "Script" else "Review & Voice",
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
@@ -407,7 +445,16 @@ fun EpisodePlayerScreen(
     val context = LocalContext.current
     val playback by vm.playbackState.collectAsState()
     val figures by vm.figures.collectAsState()
-    val colorBySpeaker = remember(figures) { figures.associate { it.id to Color(it.accentColorHex) } }
+    val hosts by vm.hosts.collectAsState()
+    val colorBySpeaker = remember(figures, hosts) {
+        buildMap {
+            figures.forEach { put(it.id, Color(it.accentColorHex)) }
+            hosts.forEach { put(it.id, Color(it.accentColorHex)) }
+        }
+    }
+    val chaptersSidecar = remember(episode.id, episode.chaptersPath) {
+        vm.loadEpisodeChapters(episode)
+    }
     val isCurrent = playback.episodeId == episode.id
     val positionMs = if (isCurrent) playback.positionMs else 0L
     val durationMs = if (isCurrent && playback.durationMs > 0L) playback.durationMs else episode.durationMs.coerceAtLeast(1L)
@@ -446,7 +493,7 @@ fun EpisodePlayerScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Now Playing", style = MaterialTheme.typography.labelSmall, color = StudioAmber)
+                    Text(episode.effectiveSyntheticLabel, style = MaterialTheme.typography.labelSmall, color = StudioAmber)
                     Text(episode.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = {
@@ -496,7 +543,7 @@ fun EpisodePlayerScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            activeTurn?.speakerName ?: episode.speakerNames.joinToString(" vs. "),
+                            activeTurn?.speakerName ?: episode.speakerNames.joinToString(if (episode.hostScript != null) " & " else " vs. "),
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -600,6 +647,35 @@ fun EpisodePlayerScreen(
             }
         }
 
+        // Chapters jump strip (from Stage 3 chapters sidecar JSON)
+        val chapters = chaptersSidecar?.chapters.orEmpty()
+        if (chapters.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(chapters) { ch ->
+                    val isActiveChapter = isCurrent && positionMs >= ch.startMs && positionMs < ch.endMs
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isActiveChapter) StudioAmber.copy(alpha = 0.2f) else StudioSurface,
+                        border = BorderStroke(1.dp, if (isActiveChapter) StudioAmber else StudioBorder),
+                        modifier = Modifier.clickable {
+                            vm.playEpisode(episode, ch.startMs)
+                        }
+                    ) {
+                        Text(
+                            "${formatMs(ch.startMs)} • ${ch.title}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isActiveChapter) StudioAmber else StudioTextSecondary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // Synced Live Transcript (auto-scrolls + tap any line to jump!)
         Text(
             "Synced Transcript • Tap any line to jump",
@@ -625,7 +701,7 @@ fun EpisodePlayerScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
+                        .clickable(enabled = turn.isSpoken) {
                             vm.playEpisode(episode, turn.startMs)
                         }
                 ) {
@@ -641,12 +717,15 @@ fun EpisodePlayerScreen(
                                 color = if (turn.speakerId == "host") StudioTextSecondary else spkColor
                             )
                             Text(
-                                formatMs(turn.startMs),
+                                if (turn.isSpoken) formatMs(turn.startMs) else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isActive) StudioAmber else StudioTextSecondary
                             )
                         }
                         Spacer(Modifier.height(4.dp))
+                        if (episode.hostScript != null) {
+                            Text(turn.type.label, style = MaterialTheme.typography.labelMedium, color = StudioCyan)
+                        }
                         Text(turn.text, style = MaterialTheme.typography.bodyLarge)
                         if (turn.sourceIds.isNotEmpty()) {
                             Spacer(Modifier.height(5.dp))

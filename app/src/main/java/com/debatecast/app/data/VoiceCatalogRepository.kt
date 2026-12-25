@@ -97,6 +97,19 @@ class VoiceCatalogRepository(
         reloadCatalog()
     }
 
+    /**
+     * Registers a custom figure whose clean 24 kHz mono WAV clip is already prepared locally
+     * (e.g. from Stage 1 HostCreationPipeline), avoiding redundant network downloads during voicing.
+     */
+    fun installLocalCachedVoice(figure: VoiceFigure, localWavFile: File) {
+        if (localWavFile.exists() && localWavFile.length() > 44_000L) {
+            val dest = getCachedVoiceWav(figure.id)
+            dest.parentFile?.mkdirs()
+            localWavFile.copyTo(dest, overwrite = true)
+        }
+        addOrUpdateCustomFigure(figure)
+    }
+
     fun removeCustomFigure(figureId: String) {
         val current = loadCustomFigures().filterNot { it.id == figureId }
         customFiguresFile.writeText(json.encodeToString(current))

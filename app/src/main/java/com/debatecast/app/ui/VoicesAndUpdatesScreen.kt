@@ -97,6 +97,7 @@ fun VoicesAndUpdatesScreen(
     val isUploadingLogs by vm.isUploadingLogs.collectAsState()
 
     var repoSlug by remember { mutableStateOf(vm.getGitHubRepoSlug()) }
+    var manifestUrl by remember { mutableStateOf(vm.getUpdateManifestUrl()) }
     var showRepoSettings by remember { mutableStateOf(false) }
     var showLogsExpanded by remember { mutableStateOf(false) }
     var showClearModelsConfirm by remember { mutableStateOf(false) }
@@ -139,7 +140,7 @@ fun VoicesAndUpdatesScreen(
                             Column {
                                 Text("App & Voice Catalog Updates", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "DebateCast v${BuildConfig.VERSION_NAME} • Catalog v$catalogVersion",
+                                    "DebateCast v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) • Catalog v$catalogVersion",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = StudioTextSecondary
                                 )
@@ -169,7 +170,7 @@ fun VoicesAndUpdatesScreen(
                                 color = Color(0xFF0F172A)
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Checking GitHub...", fontWeight = FontWeight.Bold)
+                            Text("Checking update manifest...", fontWeight = FontWeight.Bold)
                         } else {
                             Icon(Icons.Default.SystemUpdate, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
@@ -229,8 +230,24 @@ fun VoicesAndUpdatesScreen(
                     }
 
                     AnimatedVisibility(visible = showRepoSettings) {
-                        Column {
-                            Spacer(Modifier.height(12.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = manifestUrl,
+                                    onValueChange = { manifestUrl = it },
+                                    label = { Text("Update Manifest URL") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(onClick = { vm.setUpdateManifestUrl(manifestUrl) }) {
+                                    Text("Save")
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -239,7 +256,7 @@ fun VoicesAndUpdatesScreen(
                                 OutlinedTextField(
                                     value = repoSlug,
                                     onValueChange = { repoSlug = it },
-                                    label = { Text("GitHub Repo (owner/repo)") },
+                                    label = { Text("Fallback GitHub Repo (owner/repo)") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -293,6 +310,13 @@ fun VoicesAndUpdatesScreen(
                             if (modelStatus.ttsReady) "Installed ✓" else "Not downloaded (162 MB)",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (modelStatus.ttsReady) StudioEmerald else StudioAmber
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Speaker Verification (3D-Speaker CAM++): " +
+                            if (modelStatus.speakerEmbeddingReady) "Installed ✓" else "Auto-downloads on first host (28 MB)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (modelStatus.speakerEmbeddingReady) StudioEmerald else StudioTextSecondary
                     )
                     Spacer(Modifier.height(8.dp))
                     LlmModelTier.entries.forEach { tier ->

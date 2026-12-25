@@ -124,12 +124,12 @@ class OnlineVoiceFinder(
         )
     }
 
-    private fun searchWikimediaSpeech(name: String): Pair<String, String>? {
+    internal fun searchWikimediaSpeechCandidates(name: String, limit: Int = 3): List<Pair<String, String>> {
         val encoded = URLEncoder.encode("$name speech OR address OR interview filetype:audio", "UTF-8")
         val searchUrl =
             "https://commons.wikimedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srnamespace=6&srlimit=8&format=json"
-        val root = getJson(searchUrl) ?: return null
-        val hits = root["query"]?.jsonObject?.get("search")?.jsonArray ?: return null
+        val root = getJson(searchUrl) ?: return emptyList()
+        val hits = root["query"]?.jsonObject?.get("search")?.jsonArray ?: return emptyList()
         val lastName = name.split(" ").last().lowercase()
 
         val goodTitles = hits.mapNotNull { it.jsonObject["title"]?.jsonPrimitive?.content }
@@ -144,34 +144,41 @@ class OnlineVoiceFinder(
                     !low.contains("librivox") &&
                     (low.endsWith(".mp3") || low.endsWith(".ogg") || low.endsWith(".oga") || low.endsWith(".wav"))
             }
-            .take(4)
+            .take(5)
 
-        if (goodTitles.isEmpty()) return null
+        if (goodTitles.isEmpty()) return emptyList()
         val titlesParam = URLEncoder.encode(goodTitles.joinToString("|"), "UTF-8")
         val infoUrl =
             "https://commons.wikimedia.org/w/api.php?action=query&titles=$titlesParam&prop=imageinfo&iiprop=url|duration|mime&format=json"
-        val infoRoot = getJson(infoUrl) ?: return null
-        val pages = infoRoot["query"]?.jsonObject?.get("pages")?.jsonObject ?: return null
+        val infoRoot = getJson(infoUrl) ?: return emptyList()
+        val pages = infoRoot["query"]?.jsonObject?.get("pages")?.jsonObject ?: return emptyList()
+        val out = mutableListOf<Pair<String, String>>()
         for (page in pages.values) {
+            if (out.size >= limit) break
             val obj = page.jsonObject
             val title = obj["title"]?.jsonPrimitive?.content ?: continue
             val ii = obj["imageinfo"]?.jsonArray?.firstOrNull()?.jsonObject ?: continue
             val dur = ii["duration"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
             val url = ii["url"]?.jsonPrimitive?.content ?: continue
             if (dur >= 15.0) {
-                return url to "Wikimedia Commons: ${title.removePrefix("File:").take(50)}"
+                out.add(url to "Wikimedia Commons: ${title.removePrefix("File:").take(50)}")
             }
         }
-        return null
+        return out
     }
 
-    private fun searchInternetArchiveSpeech(name: String): Pair<String, String>? {
+    private fun searchWikimediaSpeech(name: String): Pair<String, String>? =
+        searchWikimediaSpeechCandidates(name, limit = 1).firstOrNull()
+
+    internal fun searchInternetArchiveCandidates(name: String, limit: Int = 3): List<Pair<String, String>> {
         val q = URLEncoder.encode("title:(\"$name\") AND mediatype:audio", "UTF-8")
         val url =
-            "https://archive.org/advancedsearch.php?q=$q&fl[]=identifier&fl[]=title&sort[]=downloads+desc&rows=5&output=json"
-        val root = getJson(url) ?: return null
-        val docs = root["response"]?.jsonObject?.get("docs")?.jsonArray ?: return null
+            "https://archive.org/advancedsearch.php?q=$q&fl[]=identifier&fl[]=title&sort[]=downloads+desc&rows=6&output=json"
+        val root = getJson(url) ?: return emptyList()
+        val docs = root["response"]?.jsonObject?.get("docs")?.jsonArray ?: return emptyList()
+        val out = mutableListOf<Pair<String, String>>()
         for (doc in docs) {
+            if (out.size >= limit) break
             val ident = doc.jsonObject["identifier"]?.jsonPrimitive?.content ?: continue
             val title = doc.jsonObject["title"]?.jsonPrimitive?.content ?: ident
             if (ident.lowercase().contains("librivox") || title.lowercase().contains("audiobook")) continue
@@ -181,12 +188,16 @@ class OnlineVoiceFinder(
                 val fname = f.jsonObject["name"]?.jsonPrimitive?.content ?: continue
                 if (fname.lowercase().endsWith(".mp3") && !fname.lowercase().contains("64kb")) {
                     val fileUrl = "https://archive.org/download/$ident/${URLEncoder.encode(fname, "UTF-8").replace("+", "%20")}"
-                    return fileUrl to "Internet Archive: ${title.take(50)}"
+                    out.add(fileUrl to "Internet Archive: ${title.take(50)}")
+                    break
                 }
             }
         }
-        return null
+        return out
     }
+
+    private fun searchInternetArchiveSpeech(name: String): Pair<String, String>? =
+        searchInternetArchiveCandidates(name, limit = 1).firstOrNull()
 
     private fun searchPodcastInterview(name: String): Triple<String, Long, String>? {
         val term = URLEncoder.encode("$name interview", "UTF-8")

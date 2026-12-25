@@ -466,7 +466,7 @@ object AudioClipProcessor {
                 writeWav16BitMono(wav, samples, sampleRate)
                 wav
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             val wav = File(targetM4aFile.parentFile, targetM4aFile.nameWithoutExtension + ".wav")
             writeWav16BitMono(wav, samples, sampleRate)
             wav
@@ -512,7 +512,8 @@ object AudioClipProcessor {
                             codec.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            val count = min(chunkSamples, totalSamples - sampleCursor)
+                            val maxByBuf = (inBuf.remaining() / 2).coerceAtLeast(1)
+                            val count = min(min(chunkSamples, maxByBuf), totalSamples - sampleCursor)
                             val ptsUs = sampleCursor * 1_000_000L / sampleRate
                             val byteBuf = inBuf.order(ByteOrder.LITTLE_ENDIAN)
                             for (i in 0 until count) {
@@ -550,12 +551,24 @@ object AudioClipProcessor {
                 }
             }
         } finally {
-            codec.stop()
-            codec.release()
-            if (muxerStarted) {
-                muxer.stop()
+            try {
+                codec.stop()
+            } catch (_: Exception) {
             }
-            muxer.release()
+            try {
+                codec.release()
+            } catch (_: Exception) {
+            }
+            if (muxerStarted) {
+                try {
+                    muxer.stop()
+                } catch (_: Exception) {
+                }
+            }
+            try {
+                muxer.release()
+            } catch (_: Exception) {
+            }
         }
     }
 }

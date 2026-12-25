@@ -26,7 +26,10 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -48,6 +51,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -72,7 +76,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.debatecast.app.engine.ScriptChecker
 import com.debatecast.app.model.DialogueTurn
+import com.debatecast.app.model.TurnType
 import com.debatecast.app.model.Episode
 import com.debatecast.app.model.EpisodeStatus
 import com.debatecast.app.model.GroundingStatus
@@ -99,6 +105,8 @@ fun ScriptReviewScreen(
     val genProgress by vm.generationProgress.collectAsState()
     val uploadedLogUrl by vm.uploadedLogUrl.collectAsState()
     val isUploadingLogs by vm.isUploadingLogs.collectAsState()
+    val hostScript = episode.hostScript
+    val report = remember(episode) { if (hostScript != null) ScriptChecker.check(episode) else null }
     val sourcesById = remember(episode.sources) { episode.sources.associateBy { it.id } }
     val colorBySpeaker = remember(figures) { figures.associate { it.id to Color(it.accentColorHex) } }
 
@@ -185,38 +193,61 @@ fun ScriptReviewScreen(
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            if (report != null && hostScript != null) {
+                                Text(hostScript.syntheticLabel, color = StudioAmber, style = MaterialTheme.typography.titleSmall)
+                                Text("${report.wordCount} spoken words • ${episode.sources.size} sources")
+                                if (episode.status == EpisodeStatus.VOICED) {
+                                    Text("Changing turns returns this episode to draft until you approve and voice it again.",
+                                        style = MaterialTheme.typography.bodyMedium, color = StudioAmber)
+                                }
                                 Text(
-                                    "${episode.turns.size} lines • ${episode.sources.size} real sources",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = StudioEmerald
+                                    "Check claims against the excerpts. Only verbatim quotes are checked for exact wording.",
+                                    color = StudioTextSecondary, style = MaterialTheme.typography.bodyMedium
                                 )
+                                if (hostScript.catchphrases.isNotEmpty()) {
+                                    Text(
+                                        "At most two uses combined • ${hostScript.catchphrases.joinToString(" / ")}",
+                                        style = MaterialTheme.typography.labelMedium, color = StudioCyan
+                                    )
+                                }
+                                report.issues.forEach { Text(it, color = StudioRose) }
+                                if (report.turnIssues.isNotEmpty()) {
+                                    Text("Resolve flagged turns below before approval.", color = StudioRose)
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "${episode.turns.size} lines • ${episode.sources.size} real sources",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = StudioEmerald
+                                    )
+                                    Text(
+                                        "$verifiedCount/${episode.turns.size} verified",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (ratio >= 0.8f) StudioEmerald else StudioAmber
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    progress = { ratio.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = StudioEmerald,
+                                    trackColor = StudioSurfaceElevated
+                                )
+                                Spacer(Modifier.height(8.dp))
                                 Text(
-                                    "$verifiedCount/${episode.turns.size} verified",
+                                    "Tap any [S#] pill to verify the original source excerpt, reorder/edit lines, or re-draft.",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (ratio >= 0.8f) StudioEmerald else StudioAmber
+                                    color = StudioTextSecondary
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
-                            LinearProgressIndicator(
-                                progress = { ratio.coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = StudioEmerald,
-                                trackColor = StudioSurfaceElevated
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "Tap any [S#] pill to verify the original source excerpt, reorder/edit lines, or re-draft.",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = StudioTextSecondary
-                            )
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
@@ -298,36 +329,38 @@ fun ScriptReviewScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    Surface(
-                                        color = statusColor.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                    if (report == null) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Surface(
+                                            color = statusColor.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(8.dp)
                                         ) {
-                                            Icon(
-                                                if (turn.groundingStatus == GroundingStatus.VERIFIED) {
-                                                    Icons.Default.Verified
-                                                } else {
-                                                    Icons.Default.Warning
-                                                },
-                                                contentDescription = null,
-                                                tint = statusColor,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Spacer(Modifier.width(3.dp))
-                                            Text(
-                                                when (turn.groundingStatus) {
-                                                    GroundingStatus.VERIFIED -> "Sourced"
-                                                    GroundingStatus.PARTIAL -> "Check"
-                                                    GroundingStatus.UNVERIFIED -> "No Source"
-                                                    GroundingStatus.HOST_TRANSITION -> "Host"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = statusColor
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    if (turn.groundingStatus == GroundingStatus.VERIFIED) {
+                                                        Icons.Default.Verified
+                                                    } else {
+                                                        Icons.Default.Warning
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = statusColor,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Spacer(Modifier.width(3.dp))
+                                                Text(
+                                                    when (turn.groundingStatus) {
+                                                        GroundingStatus.VERIFIED -> "Sourced"
+                                                        GroundingStatus.PARTIAL -> "Check"
+                                                        GroundingStatus.UNVERIFIED -> "No Source"
+                                                        GroundingStatus.HOST_TRANSITION -> "Host"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = statusColor
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -372,7 +405,24 @@ fun ScriptReviewScreen(
                             }
 
                             Spacer(Modifier.height(8.dp))
+                            if (report != null) {
+                                val errors = report.turnIssues[turn.id].orEmpty()
+                                val label = if (turn.type == TurnType.VERBATIM_QUOTE && errors.isNotEmpty()) {
+                                    "Proposed quote • check source"
+                                } else turn.type.label
+                                Text("${idx + 1} • $label", color = StudioCyan, style = MaterialTheme.typography.labelMedium)
+                                errors.forEach { Text(it, color = StudioRose, style = MaterialTheme.typography.bodyMedium) }
+                            }
                             Text(turn.text, style = MaterialTheme.typography.bodyLarge)
+                            if (report != null) {
+                                TextButton(
+                                    onClick = { vm.draftHostEpisode(episode, turn.id) },
+                                    enabled = !genProgress.active
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Regenerate turn")
+                                }
+                            }
 
                             if (turn.sourceIds.isNotEmpty()) {
                                 Spacer(Modifier.height(10.dp))
@@ -422,7 +472,7 @@ fun ScriptReviewScreen(
                                     Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = StudioRose, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        "Voicing Error",
+                                        "Generation Error",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = StudioRose,
                                         fontWeight = FontWeight.Bold,
@@ -477,8 +527,8 @@ fun ScriptReviewScreen(
                     }
 
                     Button(
-                        onClick = { vm.voiceEpisode(episode.id) },
-                        enabled = !genProgress.active,
+                        onClick = { vm.approveAndVoice(episode) },
+                        enabled = !genProgress.active && report?.canApprove != false,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
@@ -488,7 +538,11 @@ fun ScriptReviewScreen(
                         Icon(Icons.Default.GraphicEq, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (episode.status == EpisodeStatus.VOICED) {
+                            if (report != null && !report.canApprove) {
+                                "Resolve script issues • ${report.wordCount} words"
+                            } else if (report != null) {
+                                "Approve & voice with AI"
+                            } else if (episode.status == EpisodeStatus.VOICED) {
                                 "Re-Voice Episode with ZipVoice"
                             } else {
                                 "Approve Script & Voice Episode"
@@ -613,6 +667,16 @@ fun ScriptReviewScreen(
         )
     }
 
+    if (hostScript != null) {
+        if (editingTurn != null || showAddTurnDialog) {
+            HostTurnEditor(episode, editingTurn, vm) {
+                editingTurn = null
+                showAddTurnDialog = false
+            }
+        }
+        return
+    }
+
     // Inline Edit Turn Dialog
     editingTurn?.let { turn ->
         var draft by remember(turn.id) { mutableStateOf(turn.text) }
@@ -705,4 +769,73 @@ fun ScriptReviewScreen(
             }
         )
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HostTurnEditor(
+    episode: Episode,
+    turn: DialogueTurn?,
+    vm: DebateViewModel,
+    onDismiss: () -> Unit
+) {
+    var type by remember { mutableStateOf(turn?.type ?: TurnType.DIALOGUE) }
+    var draft by remember { mutableStateOf(turn?.text.orEmpty()) }
+    var citations by remember { mutableStateOf(turn?.sourceIds.orEmpty().filter { id -> episode.sources.any { it.id == id } }) }
+    var speaker by remember {
+        mutableStateOf(turn?.speakerId?.takeIf { it in episode.speakerIds }
+            ?: episode.speakerIds.first { it != episode.spokenTurns.lastOrNull()?.speakerId })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioSurface,
+        title = { Text(if (turn == null) "Add turn" else "Edit turn") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TurnType.entries.forEach { option ->
+                        FilterChip(selected = type == option, onClick = { type = option }, label = { Text(option.label) })
+                    }
+                }
+                if (type != TurnType.DIRECTION) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        episode.speakerIds.zip(episode.speakerNames).forEach { (id, name) ->
+                            FilterChip(selected = speaker == id, onClick = { speaker = id }, label = { Text(name) })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = draft, onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8
+                )
+                if (type != TurnType.DIRECTION) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Select sources", color = StudioAmber)
+                    episode.sources.forEach { source ->
+                        val selected = source.id in citations
+                        FilterChip(
+                            selected = selected,
+                            onClick = { citations = if (selected) citations - source.id else citations + source.id },
+                            label = { Text("[${source.id}] ${source.title}") }
+                        )
+                        if (selected) {
+                            SelectionContainer {
+                                Text(source.excerpt, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = draft.isNotBlank(),
+                onClick = {
+                    vm.saveHostTurn(episode.id, turn?.id, type, speaker, draft, citations)
+                    onDismiss()
+                }
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

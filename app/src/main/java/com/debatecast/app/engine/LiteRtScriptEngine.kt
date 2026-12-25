@@ -15,7 +15,10 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -78,15 +81,12 @@ class LiteRtScriptEngine(private val context: Context) {
         val userPrompt = buildUserPrompt(speakers, topic, sources, length, includeHost)
         AppLogger.i(TAG, "Prompt sizes: system=${systemPrompt.length} chars, user=${userPrompt.length} chars")
 
-        val (rawOutput, backendName) = runInferenceWithFallback(
-            modelPath = modelFile.absolutePath,
-            systemPrompt = systemPrompt,
-            userPrompt = userPrompt,
-            onStreamChunk = { partial ->
+        val (rawOutput, backendName) = InferenceSession(modelFile.absolutePath).use { session ->
+            session.complete(systemPrompt, userPrompt) { partial ->
                 val estFrac = (partial.length.toFloat() / (length.targetTurns * 220f)).coerceIn(0.05f, 0.95f)
                 onStreamProgress(partial, estFrac)
             }
-        )
+        }
 
         AppLogger.i(TAG, "Inference finished on $backendName: output=${rawOutput.length} chars")
         AppLogger.i(TAG, "Raw output head: ${rawOutput.take(500).replace('\n', ' ')}")
@@ -109,32 +109,58 @@ class LiteRtScriptEngine(private val context: Context) {
         )
     }
 
-    private suspend fun runInferenceWithFallback(
-        modelPath: String,
-        systemPrompt: String,
-        userPrompt: String,
-        onStreamChunk: (String) -> Unit
-    ): Pair<String, String> {
-        val backends = listOf(
+    // Reuse one model for profiling and drafting, with fresh conversations
+    // for each prompt. Always unload it before returning to script review.
+    suspend fun <T> withJsonSession(
+        modelFile: File,
+        block: suspend (suspend (String, String) -> String) -> T
+    ): T = withContext(Dispatchers.Default) {
+        InferenceSession(modelFile.absolutePath).use { session ->
+            block { system, user ->
+                val raw = session.complete(system, user) {}.first
+                ScriptGroundingParser.extractJsonObject(ScriptGroundingParser.stripThinkingBlocks(raw))
+            }
+        }
+    }
+
+    private inner class InferenceSession(private val modelPath: String) : AutoCloseable {
+        private val backends = listOf(
             "GPU" to Backend.GPU(),
             "CPU" to Backend.CPU(threadCount = 4)
         )
-        val errors = mutableListOf<String>()
-        var lastError: Throwable? = null
+        private var backendIndex = 0
+        private var loaded: Engine? = null
 
-        for ((name, backend) in backends) {
-            val t0 = System.currentTimeMillis()
-            try {
-                AppLogger.i(TAG, "Initializing LiteRT-LM on $name (maxNumTokens=$MAX_NUM_TOKENS)...")
-                val config = EngineConfig(
-                    modelPath = modelPath,
-                    backend = backend,
-                    maxNumTokens = MAX_NUM_TOKENS,
-                    cacheDir = context.cacheDir.absolutePath
-                )
-                Engine(config).use { engine ->
-                    engine.initialize()
-                    AppLogger.i(TAG, "Engine initialized on $name in ${System.currentTimeMillis() - t0} ms")
+        override fun close() {
+            val engine = loaded
+            loaded = null
+            engine?.close()
+        }
+
+        suspend fun complete(
+            systemPrompt: String,
+            userPrompt: String,
+            onStreamChunk: (String) -> Unit
+        ): Pair<String, String> {
+            val errors = mutableListOf<String>()
+            var lastError: Throwable? = null
+            while (backendIndex < backends.size) {
+                currentCoroutineContext().ensureActive()
+                val (name, backend) = backends[backendIndex]
+                val t0 = System.currentTimeMillis()
+                try {
+                    val engine = loaded ?: Engine(
+                        EngineConfig(
+                            modelPath = modelPath,
+                            backend = backend,
+                            maxNumTokens = MAX_NUM_TOKENS,
+                            cacheDir = context.cacheDir.absolutePath
+                        )
+                    ).also {
+                        loaded = it
+                        it.initialize()
+                        AppLogger.i(TAG, "Engine initialized on $name in ${System.currentTimeMillis() - t0} ms")
+                    }
 
                     val convConfig = ConversationConfig(
                         systemInstruction = Contents.of(systemPrompt),
@@ -174,18 +200,19 @@ class LiteRtScriptEngine(private val context: Context) {
                         }
                         throw IllegalStateException("Model returned empty output on $name (channelChars=$channelChars)")
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (t: Throwable) {
+                    val msg = "${t.javaClass.simpleName}: ${t.message ?: "(no message)"}"
+                    errors.add("$name failed -> $msg")
+                    AppLogger.e(TAG, "Backend $name failed after ${System.currentTimeMillis() - t0} ms: $msg", t)
+                    lastError = t
+                    close()
+                    backendIndex++
                 }
-            } catch (t: Throwable) {
-                val msg = "${t.javaClass.simpleName}: ${t.message ?: "(no message)"}"
-                errors.add("$name failed -> $msg")
-                AppLogger.e(TAG, "Backend $name failed after ${System.currentTimeMillis() - t0} ms: $msg", t)
-                lastError = t
             }
+            throw IllegalStateException("On-device LLM failed (${errors.joinToString(" | ")})", lastError)
         }
-        throw IllegalStateException(
-            "On-device LLM failed (${errors.joinToString(" | ")})",
-            lastError
-        )
     }
 
     internal fun buildSystemPrompt(speakers: List<VoiceFigure>, includeHost: Boolean): String {

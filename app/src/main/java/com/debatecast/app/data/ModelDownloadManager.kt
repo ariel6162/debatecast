@@ -61,6 +61,13 @@ class ModelDownloadManager(
             "token_scores.json"
         )
 
+        // Speaker identity verification model: Alibaba 3D-Speaker CAM++ trained on VoxCeleb (English, 16kHz, 28.23 MB)
+        const val SPEAKER_EMBEDDING_MODEL_ID = "3dspeaker_speech_campplus_sv_en_voxceleb_16k"
+        const val SPEAKER_EMBEDDING_FILE_NAME = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+        const val SPEAKER_EMBEDDING_URL =
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+        const val SPEAKER_EMBEDDING_EXPECTED_BYTES = 29_596_979L
+
         private const val PREFS_NAME = "debatecast_models"
         private const val KEY_LLM_TIER = "llm_tier"
     }
@@ -90,6 +97,14 @@ class ModelDownloadManager(
     fun getZipVoiceDir(): File = File(modelsRoot, ZIPVOICE_DIR_NAME)
 
     fun getPocketTtsDir(): File = File(modelsRoot, POCKET_TTS_DIR_NAME)
+
+    fun getSpeakerEmbeddingModelFile(): File =
+        File(File(modelsRoot, "speaker_id"), SPEAKER_EMBEDDING_FILE_NAME)
+
+    fun isSpeakerEmbeddingReady(): Boolean {
+        val f = getSpeakerEmbeddingModelFile()
+        return f.exists() && f.length() >= (SPEAKER_EMBEDDING_EXPECTED_BYTES * 0.98).toLong()
+    }
 
     fun getDefaultHostReferenceWav(): File =
         File(getPocketTtsDir(), "test_wavs/bria.wav")
@@ -143,7 +158,8 @@ class ModelDownloadManager(
             llmTier = tier,
             llmReady = isLlmReady(tier),
             llmBytesDownloaded = downloaded,
-            ttsReady = isTtsReady()
+            ttsReady = isTtsReady(),
+            speakerEmbeddingReady = isSpeakerEmbeddingReady()
         )
     }
 
@@ -215,6 +231,38 @@ class ModelDownloadManager(
             }
             Result.success(Unit)
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Downloads the 3D-Speaker CAM++ VoxCeleb ONNX model (28.23 MB) on first use for
+     * cross-source speaker identity verification. Resumable & atomic.
+     */
+    suspend fun ensureSpeakerEmbeddingModelDownloaded(
+        onProgress: (String, Float) -> Unit = { _, _ -> }
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val target = getSpeakerEmbeddingModelFile()
+        if (isSpeakerEmbeddingReady()) {
+            return@withContext Result.success(target)
+        }
+        try {
+            target.parentFile?.mkdirs()
+            val partFile = File(target.parentFile, "${SPEAKER_EMBEDDING_FILE_NAME}.part")
+            onProgress("Downloading Speaker Verification Model (28 MB)...", 0.05f)
+            downloadFileResumable(
+                url = SPEAKER_EMBEDDING_URL,
+                partFile = partFile,
+                expectedMinBytes = (SPEAKER_EMBEDDING_EXPECTED_BYTES * 0.98).toLong()
+            ) { frac ->
+                onProgress("Downloading Speaker ID Model (${(frac * 100).toInt()}%)...", frac)
+            }
+            moveAtomically(partFile, target)
+            refreshStatus()
+            onProgress("Speaker Verification Model ready", 1f)
+            Result.success(target)
+        } catch (e: Exception) {
+            refreshStatus()
             Result.failure(e)
         }
     }

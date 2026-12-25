@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.debatecast.app.model.EpisodeLength
+import com.debatecast.app.model.HostScript
 import com.debatecast.app.model.VoiceFigure
 import com.debatecast.app.ui.theme.AnimatedWaveformBars
 import com.debatecast.app.ui.theme.StudioAmber
@@ -97,6 +98,7 @@ private val SUGGESTED_TOPICS = listOf(
 @Composable
 fun StudioScreen(
     vm: DebateViewModel,
+    onCreateHost: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -104,6 +106,9 @@ fun StudioScreen(
     val figures by vm.figures.collectAsState()
     val selectedIds by vm.selectedSpeakerIds.collectAsState()
     val topic by vm.topic.collectAsState()
+    val hostMode by vm.hostMode.collectAsState()
+    val hosts by vm.hosts.collectAsState()
+    val episodeHostIds by vm.episodeHostIds.collectAsState()
     val length by vm.episodeLength.collectAsState()
     val includeHost by vm.includeHost.collectAsState()
     val genProgress by vm.generationProgress.collectAsState()
@@ -280,6 +285,60 @@ fun StudioScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(selected = hostMode, onClick = { vm.setHostMode(true) }, label = { Text("Host episode") })
+                    FilterChip(selected = !hostMode, onClick = { vm.setHostMode(false) }, label = { Text("Debate") })
+                }
+            }
+            if (hostMode) {
+                item {
+                    val verified = hosts.filter { it.isVerified && it.referenceClips.isNotEmpty() }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Choose two hosts", style = MaterialTheme.typography.titleLarge)
+                        Text(HostScript.LABEL, color = StudioAmber, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "About 5 minutes in English • 750 words. Review and approve the script before voicing.",
+                            color = StudioTextSecondary, style = MaterialTheme.typography.bodyMedium
+                        )
+                        if (verified.size < 2) {
+                            Text("Add and verify two hosts in your library to start.", color = StudioCyan)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            verified.forEach { host ->
+                                val position = episodeHostIds.indexOf(host.id)
+                                FilterChip(
+                                    selected = position >= 0,
+                                    enabled = position >= 0 || episodeHostIds.size < 2,
+                                    onClick = { vm.toggleEpisodeHost(host.id) },
+                                    label = {
+                                        Text(if (position >= 0) "${position + 1}. ${host.displayName}" else host.displayName)
+                                    }
+                                )
+                            }
+                        }
+                        OutlinedButton(onClick = onCreateHost) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Text("Create or manage hosts")
+                        }
+                        OutlinedTextField(
+                            value = topic, onValueChange = { vm.setTopic(it) },
+                            label = { Text("Episode topic") },
+                            placeholder = { Text("What should the hosts explore?") },
+                            modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4
+                        )
+                        Button(
+                            onClick = { vm.draftHostEpisode() },
+                            enabled = modelStatus.llmReady && !modelStatus.isDownloading && !genProgress.active &&
+                                verified.count { it.id in episodeHostIds } == 2 && topic.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = StudioAmber)
+                        ) { Text("Draft script for review") }
+                    }
+                }
+                return@LazyColumn
             }
 
             // Section 1: Debaters & Selected Cast Roster

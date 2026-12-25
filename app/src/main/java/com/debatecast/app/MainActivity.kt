@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -67,6 +68,7 @@ import androidx.core.content.ContextCompat
 import com.debatecast.app.ui.DebateViewModel
 import com.debatecast.app.ui.EpisodePlayerScreen
 import com.debatecast.app.ui.EpisodesScreen
+import com.debatecast.app.ui.HostsScreen
 import com.debatecast.app.ui.ScriptReviewScreen
 import com.debatecast.app.ui.StudioScreen
 import com.debatecast.app.ui.VoicesAndUpdatesScreen
@@ -117,6 +119,7 @@ class MainActivity : ComponentActivity() {
 private fun DebateCastRoot(vm: DebateViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val episodes by vm.episodes.collectAsState()
+    val hosts by vm.hosts.collectAsState()
     val modelStatus by vm.modelStatus.collectAsState()
     val activeReviewId by vm.activeReviewEpisodeId.collectAsState()
     val activePlayerId by vm.activePlayerEpisodeId.collectAsState()
@@ -202,7 +205,7 @@ private fun DebateCastRoot(vm: DebateViewModel) {
                 },
                 actions = {
                     IconButton(onClick = {
-                        selectedTab = 2
+                        selectedTab = 3
                         vm.checkForUpdates()
                     }) {
                         Icon(
@@ -309,18 +312,25 @@ private fun DebateCastRoot(vm: DebateViewModel) {
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         colors = navColors,
+                        icon = { Icon(Icons.Default.People, contentDescription = null) },
+                        label = { Text(if (hosts.isEmpty()) "Hosts" else "Hosts (${hosts.size})") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        colors = navColors,
                         icon = { Icon(Icons.Default.Headphones, contentDescription = null) },
                         label = { Text(if (episodes.isEmpty()) "Episodes" else "Episodes (${episodes.size})") }
                     )
                     NavigationBarItem(
-                        selected = selectedTab == 2,
+                        selected = selectedTab == 3,
                         onClick = {
                             vm.refreshStorageStats()
-                            selectedTab = 2
+                            selectedTab = 3
                         },
                         colors = navColors,
                         icon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null) },
-                        label = { Text("Voices & App") }
+                        label = { Text("App") }
                     )
                 }
             }
@@ -328,8 +338,9 @@ private fun DebateCastRoot(vm: DebateViewModel) {
     ) { padding ->
         val mod = Modifier.padding(padding)
         when (selectedTab) {
-            0 -> StudioScreen(vm = vm, modifier = mod)
-            1 -> EpisodesScreen(vm = vm, modifier = mod)
+            0 -> StudioScreen(vm = vm, modifier = mod, onCreateHost = { selectedTab = 1 })
+            1 -> HostsScreen(vm = vm, modifier = mod)
+            2 -> EpisodesScreen(vm = vm, modifier = mod)
             else -> VoicesAndUpdatesScreen(vm = vm, modifier = mod)
         }
     }

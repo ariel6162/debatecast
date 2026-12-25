@@ -4,6 +4,8 @@ import android.content.Context
 import com.debatecast.app.data.AudioClipProcessor
 import com.debatecast.app.data.DecodedAudio
 import com.debatecast.app.model.DialogueTurn
+import com.debatecast.app.model.Episode
+import com.debatecast.app.model.TurnType
 import com.debatecast.app.util.AppLogger
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
@@ -68,6 +70,206 @@ class VoiceCloningEngine(private val context: Context) {
         } catch (t: Throwable) {
             AppLogger.w("VoiceEngine", "Failed to load bundled host reference: ${t.message}", t)
             null
+        }
+    }
+
+    /**
+     * Stage 3 full production pipeline:
+     * - Lazy-loads ZipVoice Distill INT8 (+ Pocket TTS fallback if needed) ONLY on cache miss
+     * - Delegates per-turn caching/resume, jittered pauses, intro/outro with spoken
+     *   "AI-generated voices" disclosure, -16 LUFS K-weighted loudness normalization,
+     *   MediaCodec AAC M4A export, and chapters sidecar JSON to [EpisodeAudioAssembler].
+     */
+    suspend fun synthesizeAndMasterEpisode(
+        episode: Episode,
+        zipVoiceDir: File,
+        pocketModelDir: File?,
+        speakerProfiles: Map<String, SpeakerVoiceProfile>,
+        outputM4aFile: File,
+        chaptersOutputFile: File,
+        turnCacheDir: File,
+        assembler: EpisodeAudioAssembler = EpisodeAudioAssembler(),
+        config: AssemblyConfig = AssemblyConfig(syntheticLabel = episode.effectiveSyntheticLabel),
+        onProgress: (completedSpoken: Int, totalSpoken: Int, detail: String) -> Unit = { _, _, _ -> }
+    ): AssembledEpisodeResult = withContext(Dispatchers.Default) {
+        var tokenizer: EnglishIpaTokenizer? = null
+        var zvTts: OfflineTts? = null
+        var pocketTts: OfflineTts? = null
+        var promptTokensBySpeaker: Map<String, Array<String>> = emptyMap()
+        val numThreads = Runtime.getRuntime().availableProcessors().coerceIn(4, 6)
+
+        fun ensureZipVoiceReady(): Pair<OfflineTts, EnglishIpaTokenizer> {
+            val existingTts = zvTts
+            val existingTok = tokenizer
+            if (existingTts != null && existingTok != null) {
+                return existingTts to existingTok
+            }
+            val missingZv = EXPECTED_ZIPVOICE_FILES.filter { name ->
+                val f = File(zipVoiceDir, name)
+                !f.exists() || f.length() <= 100L
+            }
+            if (missingZv.isNotEmpty()) {
+                throw IllegalStateException("ZipVoice missing files in ${zipVoiceDir.name}: $missingZv")
+            }
+            val tokensFile = File(zipVoiceDir, FILE_ZV_TOKENS)
+            val lexiconEnFile = File(zipVoiceDir, FILE_ZV_LEXICON_EN)
+            val extraStreams = try {
+                listOf(context.assets.open(EXTRA_LEXICON_ASSET))
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val loadedTok = EnglishIpaTokenizer.fromFiles(
+                tokensFile = tokensFile,
+                lexiconFiles = listOf(lexiconEnFile),
+                extraLexiconStreams = extraStreams
+            )
+            val zvConfig = OfflineTtsZipVoiceModelConfig(
+                tokens = tokensFile.absolutePath,
+                encoder = File(zipVoiceDir, FILE_ZV_ENCODER).absolutePath,
+                decoder = File(zipVoiceDir, FILE_ZV_DECODER).absolutePath,
+                vocoder = File(zipVoiceDir, FILE_ZV_VOCODER).absolutePath,
+                dataDir = "",
+                lexicon = lexiconEnFile.absolutePath,
+                featScale = 0.1f,
+                tShift = 0.5f,
+                targetRms = 0.1f,
+                guidanceScale = 1.0f
+            )
+            val createdTts = OfflineTts(
+                assetManager = null,
+                config = OfflineTtsConfig(
+                    model = OfflineTtsModelConfig(
+                        zipvoice = zvConfig,
+                        numThreads = numThreads,
+                        debug = false,
+                        provider = "cpu"
+                    ),
+                    maxNumSentences = 1,
+                    silenceScale = 0.2f
+                )
+            )
+            val promptMap = HashMap<String, Array<String>>()
+            for ((spkId, prof) in speakerProfiles) {
+                if (prof.referenceText.isNotBlank()) {
+                    val toks = loadedTok.tokenize(prof.referenceText)
+                    if (toks.isNotEmpty()) promptMap[spkId] = toks
+                }
+            }
+            tokenizer = loadedTok
+            zvTts = createdTts
+            promptTokensBySpeaker = promptMap
+            AppLogger.i("VoiceEngine", "Lazy-loaded ZipVoice OfflineTts (sampleRate=${createdTts.sampleRate()})")
+            return createdTts to loadedTok
+        }
+
+        val turnSynthesizer = TurnSynthesizer { speakerId, speakerName, text, _: TurnType ->
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val resolvedSpeakerId = if (speakerId in speakerProfiles) {
+                speakerId
+            } else {
+                speakerProfiles.keys.firstOrNull()
+                    ?: throw IllegalStateException("No voice reference available for $speakerName")
+            }
+            val profile = speakerProfiles.getValue(resolvedSpeakerId)
+
+            val (ttsEngine, tok) = ensureZipVoiceReady()
+            val outSampleRate = ttsEngine.sampleRate().takeIf { it > 0 } ?: AudioClipProcessor.TARGET_VOICE_SAMPLE_RATE
+            val pauseBetweenSentences = FloatArray((outSampleRate * 0.15f).toInt())
+            val promptTokens = promptTokensBySpeaker[resolvedSpeakerId]
+            val sentences = splitIntoNaturalChunks(text, maxChars = 175)
+            val chunks = ArrayList<FloatArray>()
+            var totalSamples = 0
+            val tStart = System.currentTimeMillis()
+
+            for ((sIdx, sentence) in sentences.withIndex()) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val generated: FloatArray = if (promptTokens != null && promptTokens.isNotEmpty()) {
+                    val textTokens = tok.tokenize(sentence)
+                    if (textTokens.isEmpty()) {
+                        FloatArray(0)
+                    } else {
+                        val genCfg = GenerationConfig(
+                            silenceScale = 0.2f,
+                            speed = 1.0f,
+                            referenceAudio = profile.audio.samples,
+                            referenceSampleRate = profile.audio.sampleRate,
+                            referenceText = profile.referenceText,
+                            numSteps = 4,
+                            extra = mapOf("min_words_in_sentence" to "45"),
+                            tokens = arrayOf(promptTokens, textTokens)
+                        )
+                        ttsEngine.generateWithConfig(text = sentence, config = genCfg).samples.copyOf()
+                    }
+                } else {
+                    if (pocketTts == null) {
+                        pocketTts = createPocketFallback(pocketModelDir, numThreads)
+                    }
+                    val pt = pocketTts
+                        ?: throw IllegalStateException(
+                            "Custom voice '$speakerName' needs Pocket TTS fallback installed"
+                        )
+                    val genCfg = GenerationConfig(
+                        silenceScale = 0.18f,
+                        speed = 1.0f,
+                        referenceAudio = profile.audio.samples,
+                        referenceSampleRate = profile.audio.sampleRate,
+                        numSteps = 6
+                    )
+                    pt.generateWithConfig(text = sentence, config = genCfg).samples.copyOf()
+                }
+                if (generated.isNotEmpty()) {
+                    AudioClipProcessor.removeDcOffsetInPlace(generated)
+                    AudioClipProcessor.normalizeSpeechInPlace(generated, targetRms = 0.15f, maxPeak = 0.90f)
+                    AudioClipProcessor.applyFadeInOutInPlace(generated, (outSampleRate * 0.012f).toInt())
+                    chunks.add(generated)
+                    totalSamples += generated.size
+                }
+                if (sIdx < sentences.lastIndex) {
+                    chunks.add(pauseBetweenSentences)
+                    totalSamples += pauseBetweenSentences.size
+                }
+            }
+
+            val merged = FloatArray(totalSamples)
+            var cursor = 0
+            for (c in chunks) {
+                val n = min(c.size, totalSamples - cursor)
+                if (n <= 0) break
+                System.arraycopy(c, 0, merged, cursor, n)
+                cursor += n
+            }
+            val elapsedMs = System.currentTimeMillis() - tStart
+            val audioSec = totalSamples.toFloat() / outSampleRate
+            val engineUsed = if (promptTokens != null) "ZipVoice" else "PocketFallback"
+            AppLogger.i(
+                "VoiceEngine",
+                "Synthesized turn ($speakerName, $engineUsed): ${"%.1f".format(audioSec)}s in ${elapsedMs}ms"
+            )
+            DecodedAudio(merged, outSampleRate)
+        }
+
+        val m4aExporter = AudioFileExporter { targetFile, samples, sampleRate ->
+            AudioClipProcessor.encodeToM4aOrWav(
+                targetM4aFile = targetFile,
+                samples = samples,
+                sampleRate = sampleRate
+            )
+        }
+
+        try {
+            assembler.assembleEpisode(
+                episode = episode,
+                outputAudioFile = outputM4aFile,
+                chaptersOutputFile = chaptersOutputFile,
+                turnCacheDir = turnCacheDir,
+                config = config,
+                synthesizer = turnSynthesizer,
+                exporter = m4aExporter,
+                onProgress = onProgress
+            )
+        } finally {
+            zvTts?.release()
+            pocketTts?.release()
         }
     }
 
