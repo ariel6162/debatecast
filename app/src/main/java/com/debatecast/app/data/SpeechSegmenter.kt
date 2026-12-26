@@ -19,8 +19,19 @@ data class SpeechSegmenterConfig(
     val maxZeroCrossingRate: Float = 0.35f,
     val minZeroCrossingRate: Float = 0.005f,
     val minEnergyCvForSpeech: Float = 0.12f,
-    val maxContinuousFullEnergyRatio: Float = 0.96f
+    val maxContinuousFullEnergyRatio: Float = 0.96f,
+    val speechThresholdMultiplier: Float = 2.5f
 )
+
+data class SegmentationOutcome(
+    val segments: List<SpeechSegment>,
+    val usedRelaxedConfig: Boolean,
+    val strictRejectionCounts: Map<String, Int>,
+    val relaxedRejectionCounts: Map<String, Int> = emptyMap()
+) {
+    val activeRejectionCounts: Map<String, Int>
+        get() = if (relaxedRejectionCounts.isNotEmpty()) relaxedRejectionCounts else strictRejectionCounts
+}
 
 data class SpeechSegment(
     val startSample: Int,
@@ -48,6 +59,16 @@ data class SpeechSegment(
  */
 object SpeechSegmenter {
 
+    val STRICT_CONFIG = SpeechSegmenterConfig()
+
+    val RELAXED_CONFIG = SpeechSegmenterConfig(
+        minSnrDb = 8.0f,
+        minSpeechActiveRatio = 0.35f,
+        minEnergyCvForSpeech = 0.06f,
+        maxZeroCrossingRate = 0.42f,
+        speechThresholdMultiplier = 1.8f
+    )
+
     /**
      * Extracts clean 5-15s speech segments sorted best-first.
      */
@@ -55,12 +76,63 @@ object SpeechSegmenter {
         samples: FloatArray,
         sampleRate: Int,
         maxSegments: Int = 4,
-        config: SpeechSegmenterConfig = SpeechSegmenterConfig()
+        config: SpeechSegmenterConfig = STRICT_CONFIG
     ): List<SpeechSegment> {
         return analyzeSegments(samples, sampleRate, config)
             .filter { it.isAccepted }
             .sortedByDescending { it.qualityScore }
             .take(maxSegments)
+    }
+
+    /**
+     * Runs strict speech segmentation first; if zero segments pass, retries once with [relaxedConfig]
+     * and returns full rejection-reason counts for logging and diagnostics.
+     */
+    fun extractCleanSegmentsWithFallback(
+        samples: FloatArray,
+        sampleRate: Int,
+        maxSegments: Int = 4,
+        strictConfig: SpeechSegmenterConfig = STRICT_CONFIG,
+        relaxedConfig: SpeechSegmenterConfig = RELAXED_CONFIG
+    ): SegmentationOutcome {
+        val strictAnalyzed = analyzeSegments(samples, sampleRate, strictConfig)
+        val strictRejections = countRejections(strictAnalyzed)
+        val strictAccepted = strictAnalyzed
+            .filter { it.isAccepted }
+            .sortedByDescending { it.qualityScore }
+            .take(maxSegments)
+
+        if (strictAccepted.isNotEmpty()) {
+            return SegmentationOutcome(
+                segments = strictAccepted,
+                usedRelaxedConfig = false,
+                strictRejectionCounts = strictRejections
+            )
+        }
+
+        val relaxedAnalyzed = analyzeSegments(samples, sampleRate, relaxedConfig)
+        val relaxedRejections = countRejections(relaxedAnalyzed)
+        val relaxedAccepted = relaxedAnalyzed
+            .filter { it.isAccepted }
+            .sortedByDescending { it.qualityScore }
+            .take(maxSegments)
+
+        return SegmentationOutcome(
+            segments = relaxedAccepted,
+            usedRelaxedConfig = relaxedAccepted.isNotEmpty(),
+            strictRejectionCounts = strictRejections,
+            relaxedRejectionCounts = relaxedRejections
+        )
+    }
+
+    private fun countRejections(analyzed: List<SpeechSegment>): Map<String, Int> {
+        if (analyzed.isEmpty()) return mapOf("no_5s_speech_region" to 1)
+        val counts = LinkedHashMap<String, Int>()
+        for (seg in analyzed) {
+            val reason = seg.rejectionReason ?: continue
+            counts[reason] = (counts[reason] ?: 0) + 1
+        }
+        return counts
     }
 
     /**
@@ -102,11 +174,13 @@ object SpeechSegmenter {
             frameClip[f] = clips.toFloat() / frameSamples
         }
 
-        // Adaptive noise floor from lower 15th percentile of frame RMS
+        // Adaptive noise floor from lower 5th percentile of frame RMS so continuous mid-episode
+        // speech (where breaths/pauses are <15% of the slice) still resolves a true noise floor,
+        // while flat music beds and continuous noise retain a high 5th-percentile floor.
         val sortedRms = frameRms.copyOf().apply { sort() }
-        val noiseFloorIdx = ((frameCount - 1) * 0.15f).toInt().coerceIn(0, frameCount - 1)
+        val noiseFloorIdx = ((frameCount - 1) * 0.05f).toInt().coerceIn(0, frameCount - 1)
         val noiseFloorRms = max(sortedRms[noiseFloorIdx], 1e-4f)
-        val speechThreshold = max(0.015f, noiseFloorRms * 2.5f)
+        val speechThreshold = max(0.015f, noiseFloorRms * config.speechThresholdMultiplier)
 
         // Mark active speech frames
         val active = BooleanArray(frameCount) { f -> frameRms[f] >= speechThreshold }
@@ -278,9 +352,9 @@ object SpeechSegmenter {
         val energyCv = stdRms / meanAllRms
         val continuousHighRatio = highEnergyCount.toFloat() / count
 
-        // Estimate local noise floor inside window + global floor
+        // Estimate local noise floor inside window (5th percentile) + global floor
         val sortedWin = windowRms.copyOf().apply { sort() }
-        val localNoise = max(sortedWin[((count - 1) * 0.10f).toInt()], 1e-5f)
+        val localNoise = max(sortedWin[((count - 1) * 0.05f).toInt()], 1e-5f)
         val effectiveNoise = min(localNoise, noiseFloorRms * 1.5f).coerceAtLeast(1e-5f)
         val snrDb = (20.0 * log10((meanActiveRms / effectiveNoise).toDouble())).toFloat().coerceIn(-10f, 60f)
 

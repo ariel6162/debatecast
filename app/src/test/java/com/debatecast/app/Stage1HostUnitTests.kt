@@ -1,9 +1,15 @@
 package com.debatecast.app
 
 import com.debatecast.app.data.EmbeddedSegment
+import com.debatecast.app.data.HarvestCandidateSelector
+import com.debatecast.app.data.HarvestDiagnostics
+import com.debatecast.app.data.HostCreationDiagnostics
 import com.debatecast.app.data.HostRepository
 import com.debatecast.app.data.ItunesSearchParser
+import com.debatecast.app.data.RssEpisodeItem
+import com.debatecast.app.data.RssFeedInfo
 import com.debatecast.app.data.RssFeedParser
+import com.debatecast.app.data.RssFirstSampleHarvester
 import com.debatecast.app.data.SpeakerIdentityVerifier
 import com.debatecast.app.data.SpeechSegmenter
 import com.debatecast.app.data.VerificationDecision
@@ -312,6 +318,396 @@ class Stage1HostUnitTests {
         }
         val clippedAccepted = SpeechSegmenter.extractCleanSegments(clipped, sr)
         assertTrue("Heavily clipped audio must be rejected", clippedAccepted.isEmpty())
+    }
+
+    @Test
+    fun `candidate scoring ranks name-in-artist first keeps description matches and low-priority no-match and dedupes`() {
+        val showsJson = """
+            {
+              "resultCount": 3,
+              "results": [
+                {
+                  "collectionId": 1001,
+                  "collectionName": "Signal and Noise",
+                  "artistName": "Metro Audio Network",
+                  "feedUrl": "https://feeds.example.com/signal.xml"
+                },
+                {
+                  "collectionId": 1002,
+                  "collectionName": "Future Dispatch",
+                  "artistName": "Jordan Vance",
+                  "feedUrl": "https://feeds.example.com/future.xml"
+                },
+                {
+                  "collectionId": 1003,
+                  "collectionName": "Daily Tech Brief",
+                  "artistName": "Global Media",
+                  "feedUrl": "https://feeds.example.com/daily.xml"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val directEpisodesJson = """
+            {
+              "resultCount": 2,
+              "results": [
+                {
+                  "collectionId": 2001,
+                  "collectionName": "Deep Dive Weekly",
+                  "artistName": "Civic Radio",
+                  "trackName": "Frontier Models in 2026",
+                  "description": "Tech columnist Jordan Vance joins the desk to debate AI safety.",
+                  "feedUrl": "https://feeds.example.com/deepdive.xml",
+                  "episodeUrl": "https://cdn.example.com/deepdive_ep88.mp3"
+                },
+                {
+                  "collectionId": 2002,
+                  "collectionName": "Policy Desk",
+                  "artistName": "Policy Network",
+                  "trackName": "Jordan Vance on Digital Regulation",
+                  "description": "Weekly policy analysis.",
+                  "feedUrl": "https://feeds.example.com/policy.xml",
+                  "episodeUrl": "https://cdn.example.com/policy_ep12.mp3"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val interviewEpisodesJson = """
+            {
+              "resultCount": 2,
+              "results": [
+                {
+                  "collectionId": 3001,
+                  "collectionName": "Studio Hour",
+                  "artistName": "Public Media",
+                  "trackName": "Friday Media Roundtable",
+                  "description": "A wide-ranging conversation on technology and culture.",
+                  "feedUrl": "https://feeds.example.com/studio.xml",
+                  "episodeUrl": "https://cdn.example.com/studio_ep5.mp3"
+                },
+                {
+                  "collectionId": 2001,
+                  "collectionName": "Deep Dive Weekly",
+                  "artistName": "Civic Radio",
+                  "trackName": "Duplicate Show Entry",
+                  "description": "Another episode from the same collectionId.",
+                  "feedUrl": "https://feeds.example.com/deepdive.xml",
+                  "episodeUrl": "https://cdn.example.com/deepdive_ep87.mp3"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val shows = ItunesSearchParser.parsePodcastSearchJson(showsJson)
+        val directEps = ItunesSearchParser.parsePodcastSearchJson(directEpisodesJson)
+        val interviewEps = ItunesSearchParser.parsePodcastSearchJson(interviewEpisodesJson)
+
+        assertTrue(directEps[0].description.contains("Jordan Vance"))
+
+        val ranked = HarvestCandidateSelector.buildInitialCandidates(
+            hostName = "Jordan Vance",
+            podcastShows = shows,
+            directEpisodes = directEps,
+            interviewEpisodes = interviewEps
+        )
+
+        // 6 unique collectionIds (2001 deduped across direct & interview queries)
+        assertEquals(6, ranked.size)
+        assertEquals(6, ranked.map { it.independentGroupKey }.distinct().size)
+
+        // Name-in-artist ranked first
+        assertEquals("1002", ranked[0].collectionId)
+        assertEquals("artist_name", ranked[0].matchReason)
+
+        // Episode title match next, then episode description-only match
+        assertEquals("2002", ranked[1].collectionId)
+        assertEquals("episode_title", ranked[1].matchReason)
+        assertEquals("2001", ranked[2].collectionId)
+        assertEquals("episode_description", ranked[2].matchReason)
+        // Dedupe kept the matching direct episode URL for 2001, not the unmatched duplicate
+        assertEquals("https://cdn.example.com/deepdive_ep88.mp3", ranked[2].directEpisodeUrl)
+
+        // Top-ranked no-match shows and no-match episode kept at lower priority (not dropped)
+        assertEquals("1001", ranked[3].collectionId)
+        assertFalse(ranked[3].hasTextualMatch)
+        assertEquals("1003", ranked[4].collectionId)
+        assertFalse(ranked[4].hasTextualMatch)
+        assertEquals("3001", ranked[5].collectionId)
+        assertFalse(ranked[5].hasTextualMatch)
+        assertTrue(ranked[0].initialScore > ranked[2].initialScore)
+        assertTrue(ranked[2].initialScore > ranked[3].initialScore)
+        assertTrue(ranked[3].initialScore > ranked[5].initialScore)
+    }
+
+    @Test
+    fun `feed evaluation promotes co-host feed description and falls back to latest episode when unmentioned`() {
+        val showsJson = """
+            {
+              "resultCount": 3,
+              "results": [
+                {
+                  "collectionId": 1001,
+                  "collectionName": "Signal and Noise",
+                  "artistName": "Metro Audio Network",
+                  "feedUrl": "https://feeds.example.com/signal.xml"
+                },
+                {
+                  "collectionId": 1002,
+                  "collectionName": "Future Dispatch",
+                  "artistName": "Jordan Vance",
+                  "feedUrl": "https://feeds.example.com/future.xml"
+                },
+                {
+                  "collectionId": 1003,
+                  "collectionName": "Mystery Network Show",
+                  "artistName": "Network Syndication",
+                  "feedUrl": "https://feeds.example.com/mystery.xml"
+                }
+              ]
+            }
+        """.trimIndent()
+        val guestEpJson = """
+            {
+              "resultCount": 1,
+              "results": [
+                {
+                  "collectionId": 2001,
+                  "collectionName": "Longform Chat",
+                  "artistName": "Host B",
+                  "trackName": "Bonus Talk",
+                  "description": "Featuring guest Jordan Vance on modern journalism.",
+                  "feedUrl": "https://feeds.example.com/longform.xml",
+                  "episodeUrl": "https://cdn.example.com/longform_guest_jordan.mp3"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val initial = HarvestCandidateSelector.buildInitialCandidates(
+            hostName = "Jordan Vance",
+            podcastShows = ItunesSearchParser.parsePodcastSearchJson(showsJson),
+            directEpisodes = ItunesSearchParser.parsePodcastSearchJson(guestEpJson)
+        )
+        val byId = initial.associateBy { it.collectionId }
+
+        // Co-host show: title & episodes lack host name, but RSS feed description names Jordan Vance
+        val cohostFeed = RssFeedInfo(
+            feedTitle = "Signal and Noise",
+            feedUrl = "https://feeds.example.com/signal.xml",
+            description = "Each week, Jordan Vance and Samira Patel unpack the biggest stories in tech.",
+            episodes = listOf(
+                RssEpisodeItem(
+                    title = "Episode 210: Chip Export Rules",
+                    audioUrl = "https://cdn.example.com/signal_210.mp3",
+                    description = "We break down semiconductor supply chains."
+                )
+            )
+        )
+        val ownFeed = RssFeedInfo(
+            feedTitle = "Future Dispatch",
+            feedUrl = "https://feeds.example.com/future.xml",
+            description = "Weekly essays.",
+            episodes = listOf(
+                RssEpisodeItem(
+                    title = "Episode 40: New Interfaces",
+                    audioUrl = "https://cdn.example.com/future_40.mp3"
+                )
+            )
+        )
+        // Unmentioned anywhere: neither iTunes nor RSS mentions host -> still tries latest episode at low priority
+        val unmentionedFeed = RssFeedInfo(
+            feedTitle = "Mystery Network Show",
+            feedUrl = "https://feeds.example.com/mystery.xml",
+            description = "Conversations about science and society.",
+            episodes = listOf(
+                RssEpisodeItem(
+                    title = "Episode 12: Ocean Currents",
+                    audioUrl = "https://cdn.example.com/mystery_12.mp3"
+                )
+            )
+        )
+        // Guest feed where matching episode scrolled off recent RSS items -> preserves directEpisodeUrl
+        val scrolledGuestFeed = RssFeedInfo(
+            feedTitle = "Longform Chat",
+            feedUrl = "https://feeds.example.com/longform.xml",
+            description = "In-depth interviews by Host B.",
+            episodes = listOf(
+                RssEpisodeItem(
+                    title = "Episode 300: Unrelated Guest",
+                    audioUrl = "https://cdn.example.com/longform_300.mp3"
+                )
+            )
+        )
+
+        val evalCohost = HarvestCandidateSelector.evaluateFeedForHost(byId["1001"]!!, cohostFeed, "Jordan Vance")
+        val evalOwn = HarvestCandidateSelector.evaluateFeedForHost(byId["1002"]!!, ownFeed, "Jordan Vance")
+        val evalUnmentioned = HarvestCandidateSelector.evaluateFeedForHost(byId["1003"]!!, unmentionedFeed, "Jordan Vance")
+        val evalGuest = HarvestCandidateSelector.evaluateFeedForHost(byId["2001"]!!, scrolledGuestFeed, "Jordan Vance")
+
+        assertNotNull(evalCohost)
+        assertNotNull(evalOwn)
+        assertNotNull(evalUnmentioned)
+        assertNotNull(evalGuest)
+
+        // Co-host show picks latest episode & gets promoted via feed_description
+        assertEquals("https://cdn.example.com/signal_210.mp3", evalCohost!!.episodeUrl)
+        assertEquals("feed_description", evalCohost.matchReason)
+        assertTrue(evalCohost.feedVerifiedHost)
+
+        // Unmentioned show still tries latest episode rather than returning null
+        assertEquals("https://cdn.example.com/mystery_12.mp3", evalUnmentioned!!.episodeUrl)
+        assertFalse(evalUnmentioned.feedVerifiedHost)
+
+        // Guest episode preserves directEpisodeUrl instead of unrelated latest RSS episode
+        assertEquals("https://cdn.example.com/longform_guest_jordan.mp3", evalGuest!!.episodeUrl)
+
+        val ranked = HarvestCandidateSelector.rankEvaluatedCandidates(
+            listOf(evalUnmentioned, evalGuest, evalCohost, evalOwn!!)
+        )
+        // Order: name-in-artist (1002) > feed_description co-host (1001) > guest desc match (2001) > unmentioned (1003)
+        assertEquals("1002", ranked[0].candidate.collectionId)
+        assertEquals("1001", ranked[1].candidate.collectionId)
+        assertEquals("2001", ranked[2].candidate.collectionId)
+        assertEquals("1003", ranked[3].candidate.collectionId)
+    }
+
+    @Test
+    fun `range slicing produces three bounded slices for long episodes`() {
+        val longSlices = RssFirstSampleHarvester.computeRangeSlices(40_000_000L)
+        assertEquals(3, longSlices.size)
+        assertTrue(longSlices[0].first in 200_000L..1_200_000L)
+        assertTrue(longSlices[1].first >= 14_000_000L)
+        assertTrue(longSlices[2].first >= 26_000_000L)
+        for ((start, end) in longSlices) {
+            assertTrue(end > start)
+            assertTrue(end - start <= RssFirstSampleHarvester.SLICE_SIZE_BYTES)
+            assertTrue(end < 40_000_000L)
+        }
+
+        val unknownSlices = RssFirstSampleHarvester.computeRangeSlices(0L)
+        assertEquals(3, unknownSlices.size)
+        assertTrue(unknownSlices[0].first > 0L)
+
+        val shortSlices = RssFirstSampleHarvester.computeRangeSlices(300_000L)
+        assertEquals(1, shortSlices.size)
+        assertEquals(0L, shortSlices[0].first)
+        assertEquals(299_999L, shortSlices[0].second)
+    }
+
+    @Test
+    fun `segmenter relaxed retry accepts noisy speech rejected by strict and splits long speech`() {
+        val sr = 16000
+        val rng = Random(1234)
+
+        // 1. Noisy speech fixture (~9.5 dB SNR): low-pass room noise (~0.045 RMS) + 8s modulated speech (~0.135 RMS)
+        val noisyPcm = FloatArray(sr * 12)
+        var noiseState = 0f
+        for (i in noisyPcm.indices) {
+            // Simple 1-pole low-pass filtered noise (realistic room/HVAC background, low ZCR)
+            val white = rng.nextGaussian().toFloat()
+            noiseState = 0.80f * noiseState + 0.20f * white
+            var v = noiseState * 0.13f
+            val t = i.toFloat() / sr
+            if (t in 2.0f..10.0f) {
+                val breath = if ((t % 2.4f) > 2.15f) 0.08f else 1.0f
+                val sylEnv = (0.35f + 0.65f * abs(sin(PI * 3.4 * t)).toFloat()) * breath
+                val voiced = (
+                    0.55 * sin(2.0 * PI * 150.0 * t) +
+                        0.30 * sin(2.0 * PI * 300.0 * t) +
+                        0.15 * sin(2.0 * PI * 600.0 * t)
+                    ).toFloat()
+                v += 0.36f * sylEnv * voiced
+            }
+            noisyPcm[i] = v.coerceIn(-0.92f, 0.92f)
+        }
+
+        val strictOnly = SpeechSegmenter.extractCleanSegments(noisyPcm, sr, config = SpeechSegmenter.STRICT_CONFIG)
+        assertTrue("Noisy ~9.5dB speech must be rejected by strict config, got $strictOnly", strictOnly.isEmpty())
+
+        val fallbackOutcome = SpeechSegmenter.extractCleanSegmentsWithFallback(noisyPcm, sr)
+        assertTrue("Relaxed fallback should accept noisy speech", fallbackOutcome.segments.isNotEmpty())
+        assertTrue("Expected usedRelaxedConfig=true", fallbackOutcome.usedRelaxedConfig)
+        assertTrue("Expected strict rejection reasons recorded", fallbackOutcome.strictRejectionCounts.isNotEmpty())
+        val seg = fallbackOutcome.segments.first()
+        assertTrue("Duration should be 5..15s, got ${seg.durationSec}", seg.durationSec in 5.0f..15.0f)
+        assertTrue("SNR should be between 8 and 12 dB, got ${seg.snrDb}", seg.snrDb in 8.0f..12.0f)
+
+        // 2. Flat continuous tone still rejected even with relaxed retry
+        val flatMusic = FloatArray(sr * 8) { i ->
+            val t = i.toFloat() / sr
+            (0.35 * sin(2.0 * PI * 220.0 * t) + 0.25 * sin(2.0 * PI * 330.0 * t)).toFloat()
+        }
+        val flatOutcome = SpeechSegmenter.extractCleanSegmentsWithFallback(flatMusic, sr)
+        assertTrue("Flat tone must stay rejected after relaxed retry", flatOutcome.segments.isEmpty())
+        assertTrue(flatOutcome.activeRejectionCounts.isNotEmpty())
+
+        // 3. Long continuous speech (24s) is split into multiple 5-15s windows
+        val longSpeech = FloatArray(sr * 26)
+        for (i in longSpeech.indices) {
+            var v = (rng.nextGaussian() * 0.002).toFloat()
+            val t = i.toFloat() / sr
+            if (t in 1.0f..25.0f) {
+                val breath = if ((t % 3.0f) > 2.80f) 0.05f else 1.0f
+                val sylEnv = (0.35f + 0.65f * abs(sin(PI * 3.6 * t)).toFloat()) * breath
+                val voiced = (
+                    0.55 * sin(2.0 * PI * 140.0 * t) +
+                        0.30 * sin(2.0 * PI * 280.0 * t) +
+                        0.15 * sin(2.0 * PI * 560.0 * t)
+                    ).toFloat()
+                v += 0.25f * sylEnv * voiced
+            }
+            longSpeech[i] = v.coerceIn(-0.95f, 0.95f)
+        }
+        val splitSegments = SpeechSegmenter.extractCleanSegments(longSpeech, sr, maxSegments = 4)
+        assertTrue("Expected >= 2 split segments from 24s speech, got ${splitSegments.size}", splitSegments.size >= 2)
+        for (s in splitSegments) {
+            assertTrue("Each split segment must be 5..15s, got ${s.durationSec}", s.durationSec in 5.0f..15.0f)
+        }
+    }
+
+    @Test
+    fun `host creation diagnostics reports candidates bytes decoded seconds and top rejection reasons`() {
+        val diag = HarvestDiagnostics(
+            itunesShowResults = 6,
+            itunesEpisodeResults = 14,
+            candidatesFound = 8,
+            candidatesTried = 5,
+            rssFeedsParsed = 4,
+            sourcesDownloaded = 3,
+            slicesDownloaded = 7,
+            totalBytesDownloaded = 3_220_000L,
+            fallbackCandidatesTried = 1
+        )
+        val noAudioMsg = HostCreationDiagnostics.formatNoAudioFailure(
+            "Jordan Vance",
+            diag.copy(sourcesDownloaded = 0, slicesDownloaded = 0, totalBytesDownloaded = 0L)
+        )
+        assertTrue(noAudioMsg.contains("5/8"))
+        assertTrue(noAudioMsg.contains("6 shows"))
+        assertTrue(noAudioMsg.contains("0 sources"))
+
+        val noSegMsg = HostCreationDiagnostics.formatNoSegmentsFailure(
+            hostName = "Jordan Vance",
+            harvest = diag,
+            decodedSeconds = 94.5f,
+            decodeFailures = 1,
+            rejectedSegmentCounts = mapOf(
+                "low_snr" to 5,
+                "flat_music_or_overlap" to 3,
+                "clipped" to 1,
+                "too_short" to 2
+            )
+        )
+        assertTrue(noSegMsg.contains("Tried 5 candidates"))
+        assertTrue(noSegMsg.contains("3 sources"))
+        assertTrue(noSegMsg.contains("3.2 MB"))
+        assertTrue(noSegMsg.contains("94.5s"))
+        assertTrue(noSegMsg.contains("rejected 11 segments"))
+        assertTrue(noSegMsg.contains("low_snr=5"))
+        assertTrue(noSegMsg.contains("flat_music_or_overlap=3"))
+        assertTrue(noSegMsg.contains("too_short=2"))
     }
 
     @Test

@@ -122,16 +122,16 @@ enum class LlmModelTier(
         displayName = "Gemma 4 E2B (Fast & Balanced)",
         fileName = "gemma-4-E2B-it.litertlm",
         downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
-        expectedSizeBytes = 2588147712L,
-        sizeLabel = "2.41 GB"
+        expectedSizeBytes = 2_481_831_936L,
+        sizeLabel = "2.31 GB"
     ),
     GEMMA_4_E4B(
         id = "gemma_4_e4b",
         displayName = "Gemma 4 E4B (Higher Depth)",
         fileName = "gemma-4-E4B-it.litertlm",
         downloadUrl = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm",
-        expectedSizeBytes = 3659530240L,
-        sizeLabel = "3.41 GB"
+        expectedSizeBytes = 3_486_040_064L,
+        sizeLabel = "3.25 GB"
     )
 }
 

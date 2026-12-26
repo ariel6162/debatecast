@@ -18,12 +18,63 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 sealed class HostCreationOutcome {
     data class Verified(val profile: HostProfile) : HostCreationOutcome()
     data class NeedsEarCheck(val session: EarCheckSession) : HostCreationOutcome()
     data class Failed(val message: String) : HostCreationOutcome()
+}
+
+/**
+ * Pure diagnostic formatter for concise, actionable host-creation failure messages.
+ */
+object HostCreationDiagnostics {
+
+    fun formatNoAudioFailure(hostName: String, harvest: HarvestDiagnostics): String {
+        val bytesLabel = formatBytes(harvest.totalBytesDownloaded)
+        val details = buildString {
+            append("Candidates tried: ${harvest.candidatesTried}")
+            if (harvest.candidatesFound > 0) append("/${harvest.candidatesFound}")
+            append(" (iTunes ${harvest.itunesShowResults} shows, ${harvest.itunesEpisodeResults} eps")
+            if (harvest.fallbackCandidatesTried > 0) append(", ${harvest.fallbackCandidatesTried} fallbacks")
+            append(")")
+            append("; downloaded ${harvest.sourcesDownloaded} sources ($bytesLabel).")
+        }
+        return "Could not find downloadable English podcast or speech audio for \"$hostName\". $details"
+    }
+
+    fun formatNoSegmentsFailure(
+        hostName: String,
+        harvest: HarvestDiagnostics,
+        decodedSeconds: Float,
+        decodeFailures: Int,
+        rejectedSegmentCounts: Map<String, Int>
+    ): String {
+        val bytesLabel = formatBytes(harvest.totalBytesDownloaded)
+        val totalRejected = rejectedSegmentCounts.values.sum()
+        val topReasons = rejectedSegmentCounts.entries
+            .sortedByDescending { it.value }
+            .take(3)
+            .joinToString(", ") { "${it.key}=${it.value}" }
+        val details = buildString {
+            append("Tried ${harvest.candidatesTried} candidates")
+            append("; downloaded ${harvest.sourcesDownloaded} sources (${harvest.slicesDownloaded} slices, $bytesLabel)")
+            append("; decoded ${String.format(Locale.US, "%.1fs", decodedSeconds)}")
+            if (decodeFailures > 0) append(" ($decodeFailures decode err)")
+            append("; rejected $totalRejected segments")
+            if (topReasons.isNotBlank()) append(" ($topReasons)")
+            append(".")
+        }
+        return "No clean 5-15s speech segments found for \"$hostName\". $details"
+    }
+
+    internal fun formatBytes(bytes: Long): String = when {
+        bytes >= 1_000_000L -> String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
+        bytes >= 1_000L -> "${bytes / 1024} KB"
+        else -> "$bytes B"
+    }
 }
 
 private data class PreparedCandidateClip(
@@ -83,10 +134,20 @@ class HostCreationPipeline(
 
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
 
-        if (harvest.samples.isEmpty()) {
-            return@withContext HostCreationOutcome.Failed(
-                "Could not find clean public English podcast or speech audio for \"$cleanName\"."
+        val effectiveDiagnostics = if (harvest.diagnostics.slicesDownloaded == 0 && harvest.samples.isNotEmpty()) {
+            harvest.diagnostics.copy(
+                sourcesDownloaded = harvest.samples.map { it.sourceId }.distinct().size,
+                slicesDownloaded = harvest.samples.size,
+                totalBytesDownloaded = harvest.samples.sumOf { it.localFile.length() }
             )
+        } else {
+            harvest.diagnostics
+        }
+
+        if (harvest.samples.isEmpty()) {
+            val msg = HostCreationDiagnostics.formatNoAudioFailure(cleanName, effectiveDiagnostics)
+            AppLogger.w("HostPipeline", msg)
+            return@withContext HostCreationOutcome.Failed(msg)
         }
 
         // Fast path: verified bundled catalog voice (unless user explicitly requested Re-verify)
@@ -161,6 +222,15 @@ class HostCreationPipeline(
 
         val preparedClips = mutableListOf<PreparedCandidateClip>()
         val allProvenance = mutableListOf<VoiceProvenance>()
+        var totalDecodedSec = 0f
+        var decodeFailures = 0
+        val rejectedSegmentCounts = LinkedHashMap<String, Int>()
+
+        fun addRejections(counts: Map<String, Int>) {
+            for ((reason, count) in counts) {
+                rejectedSegmentCounts[reason] = (rejectedSegmentCounts[reason] ?: 0) + count
+            }
+        }
 
         for ((idx, raw) in harvest.samples.withIndex()) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -177,11 +247,21 @@ class HostCreationPipeline(
                     maxDurationSec = 38f
                 )
             } catch (t: Throwable) {
+                decodeFailures++
                 AppLogger.w("HostPipeline", "Failed to decode ${raw.sourceTitle}: ${t.message}")
                 continue
             }
 
-            if (decoded.samples.size < decoded.sampleRate * 5) continue
+            val decodedSec = decoded.samples.size.toFloat() / decoded.sampleRate.coerceAtLeast(1)
+            totalDecodedSec += decodedSec
+            if (decoded.samples.size < decoded.sampleRate * 5) {
+                rejectedSegmentCounts["too_short_decoded"] = (rejectedSegmentCounts["too_short_decoded"] ?: 0) + 1
+                AppLogger.i(
+                    "HostPipeline",
+                    "Skipped short decoded slice '${raw.sourceTitle}' (${String.format(Locale.US, "%.1fs", decodedSec)})"
+                )
+                continue
+            }
             val clean24k = AudioClipProcessor.resampleLinear(
                 decoded.samples,
                 decoded.sampleRate,
@@ -194,27 +274,35 @@ class HostCreationPipeline(
                 SherpaSpeakerEmbeddingProvider.MODEL_SAMPLE_RATE
             )
 
-            var segments = SpeechSegmenter.extractCleanSegments(
+            val segOutcome = SpeechSegmenter.extractCleanSegmentsWithFallback(
                 samples = pcm16k,
                 sampleRate = SherpaSpeakerEmbeddingProvider.MODEL_SAMPLE_RATE,
                 maxSegments = 3
             )
-            var passedStrict = true
+            val passedStrict = !segOutcome.usedRelaxedConfig
+            val segments = if (segOutcome.usedRelaxedConfig) {
+                segOutcome.segments.take(2)
+            } else {
+                segOutcome.segments
+            }
 
-            if (segments.isEmpty()) {
-                // Relaxed fallback for ear-check only (never eligible for auto-verification)
-                passedStrict = false
-                segments = SpeechSegmenter.extractCleanSegments(
-                    samples = pcm16k,
-                    sampleRate = SherpaSpeakerEmbeddingProvider.MODEL_SAMPLE_RATE,
-                    maxSegments = 1,
-                    config = SpeechSegmenterConfig(
-                        minSnrDb = 5.0f,
-                        minEnergyCvForSpeech = 0.04f,
-                        maxZeroCrossingRate = 0.45f,
-                        minSpeechActiveRatio = 0.30f
-                    )
+            if (segOutcome.strictRejectionCounts.isNotEmpty()) {
+                AppLogger.i(
+                    "HostPipeline",
+                    "Slice '${raw.sourceTitle.take(36)}' (${String.format(Locale.US, "%.1fs", decodedSec)}): " +
+                        "strict rejections=${segOutcome.strictRejectionCounts}" +
+                        if (segOutcome.relaxedRejectionCounts.isNotEmpty()) {
+                            ", relaxed rejections=${segOutcome.relaxedRejectionCounts}"
+                        } else {
+                            ""
+                        } +
+                        ", accepted=${segments.size} (relaxed=${segOutcome.usedRelaxedConfig})"
                 )
+            }
+            if (segments.isEmpty()) {
+                addRejections(segOutcome.activeRejectionCounts)
+            } else {
+                addRejections(segOutcome.strictRejectionCounts)
             }
 
             for ((segIdx, seg) in segments.withIndex()) {
@@ -289,9 +377,15 @@ class HostCreationPipeline(
         }
 
         if (preparedClips.isEmpty()) {
-            return@withContext HostCreationOutcome.Failed(
-                "Downloaded audio for \"$cleanName\" did not contain any clean 5-15s speech segments."
+            val msg = HostCreationDiagnostics.formatNoSegmentsFailure(
+                hostName = cleanName,
+                harvest = effectiveDiagnostics,
+                decodedSeconds = totalDecodedSec,
+                decodeFailures = decodeFailures,
+                rejectedSegmentCounts = rejectedSegmentCounts
             )
+            AppLogger.w("HostPipeline", msg)
+            return@withContext HostCreationOutcome.Failed(msg)
         }
 
         // Speaker embedding verification (3D-Speaker CAM++ downloaded on first use)
