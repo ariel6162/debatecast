@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -37,7 +39,7 @@ android {
             val keystoreFile = rootProject.file("keystore/debatecast-release.jks")
             if (keystoreFile.exists()) {
                 storeFile = keystoreFile
-                val props = java.util.Properties()
+                val props = Properties()
                 rootProject.file("keystore/signing.properties").takeIf { it.exists() }?.inputStream()?.use { props.load(it) }
                 storePassword = System.getenv("KEYSTORE_PASSWORD") ?: props.getProperty("storePassword")
                 keyAlias = System.getenv("KEY_ALIAS") ?: props.getProperty("keyAlias", "debatecast")
