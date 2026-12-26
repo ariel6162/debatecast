@@ -29,9 +29,9 @@ jobs:
           chmod +x gradlew
           ./gradlew testReleaseUnitTest assembleRelease
           ls -la app/build/outputs/apk/release/
-          cp app/build/outputs/apk/release/app-release-unsigned.apk debatecast-v2.0.0-unsigned.apk
-          sha256sum debatecast-v2.0.0-unsigned.apk
-          if $ANDROID_HOME/build-tools/35.0.0/apksigner verify debatecast-v2.0.0-unsigned.apk; then
+          cp app/build/outputs/apk/release/app-release-unsigned.apk debatecast-v2.0.1-unsigned.apk
+          sha256sum debatecast-v2.0.1-unsigned.apk
+          if $ANDROID_HOME/build-tools/35.0.0/apksigner verify debatecast-v2.0.1-unsigned.apk; then
             echo "::error::APK is signed - expected unsigned"
             exit 1
           fi
@@ -39,6 +39,6 @@ jobs:
       - name: Publish unsigned APK as release asset
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ci-2.0.0
-          name: "CI unsigned build 2.0.0 (sign locally)"
-          files: debatecast-v2.0.0-unsigned.apk
+          tag_name: ci-2.0.1
+          name: "CI unsigned build 2.0.1 (sign locally)"
+          files: debatecast-v2.0.1-unsigned.apk
